@@ -76,7 +76,7 @@ jobs:
           output-file: sbom-${{ matrix.component }}.spdx.json
 
       - name: Attest SBOM (GitHub OIDC)
-        uses: actions/attest-sbom@v2
+        uses: actions/attest-sbom@v4
         with:
           subject-name: ${{ env.IMAGE_PREFIX }}/${{ matrix.component }}
           subject-digest: ${{ steps.build.outputs.digest }}
