@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - ../../platform/operators/mariadb-operator
+  - ../../platform/operators/mongodb-operator
+  - ../../platform/operators/redis-operator
+  - ../../platform/rabbitmq/prod
+  - ../../platform/security
+
+patches:
+  - path: patches/prod-sizing.yaml
+
+labels:
+  - includeSelectors: false
+    pairs:
+      store.distributed/env: prod

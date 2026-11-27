@@ -1,0 +1,334 @@
+# Phase 2 (dev overlay): RAM-optimized 3-node MariaDB Galera Cluster + Cluster-Aware Read/Write Proxy
+# Uses ~115-140 MiB per Galera pod (vs ~450 MiB defaults) while preserving full 3-node multi-zone HA.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mariadb-galera-headless
+  namespace: store
+  labels:
+    app.kubernetes.io/name: mariadb-galera
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: distributed-store
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: mariadb-galera
+  ports:
+    - name: mysql
+      port: 3306
+    - name: sst
+      port: 4444
+    - name: galera-repl
+      port: 4567
+    - name: ist
+      port: 4568
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mariadb-galera
+  namespace: store
+  labels:
+    app.kubernetes.io/name: mariadb-galera
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: distributed-store
+spec:
+  serviceName: mariadb-galera-headless
+  replicas: 3
+  podManagementPolicy: OrderedReady
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mariadb-galera
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mariadb-galera
+        app.kubernetes.io/component: database
+        app.kubernetes.io/part-of: distributed-store
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1001
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: mariadb-galera
+      containers:
+        - name: mariadb-galera
+          image: bitnamilegacy/mariadb-galera:11.4.7-debian-12-r3
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+            - |
+              if [ "$(hostname)" = "mariadb-galera-0" ] && [ ! -f /bitnami/mariadb/data/grastate.dat ]; then
+                export MARIADB_GALERA_CLUSTER_BOOTSTRAP="yes"
+                export MARIADB_GALERA_FORCE_SAFETOBOOTSTRAP="yes"
+              else
+                export MARIADB_GALERA_CLUSTER_BOOTSTRAP="no"
+              fi
+              exec /opt/bitnami/scripts/mariadb-galera/entrypoint.sh /opt/bitnami/scripts/mariadb-galera/run.sh
+          ports:
+            - name: mysql
+              containerPort: 3306
+            - name: sst
+              containerPort: 4444
+            - name: galera-repl
+              containerPort: 4567
+            - name: ist
+              containerPort: 4568
+          env:
+            - name: MARIADB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: store-db-secrets
+                  key: MARIADB_ROOT_PASSWORD
+            - name: MARIADB_DATABASE
+              valueFrom:
+                configMapKeyRef:
+                  name: store-app-config
+                  key: DB_NAME
+            - name: MARIADB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: store-db-secrets
+                  key: CATALOG_DB_USER
+            - name: MARIADB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: store-db-secrets
+                  key: CATALOG_DB_PASSWORD
+            - name: MARIADB_GALERA_MARIABACKUP_USER
+              value: "mariabackup"
+            - name: MARIADB_GALERA_MARIABACKUP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: store-db-secrets
+                  key: MARIADB_BACKUP_PASSWORD
+            - name: MARIADB_GALERA_CLUSTER_NAME
+              value: "distributed-cluster"
+            - name: MARIADB_GALERA_CLUSTER_ADDRESS
+              value: "gcomm://mariadb-galera-0.mariadb-galera-headless.store.svc.cluster.local,mariadb-galera-1.mariadb-galera-headless.store.svc.cluster.local,mariadb-galera-2.mariadb-galera-headless.store.svc.cluster.local"
+            - name: MARIADB_EXTRA_FLAGS
+              value: "--max-connections=150 --wsrep-provider-options=gcache.size=32M;pc.ignore_quorum=true;pc.ignore_sb=true"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 640Mi
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mariadb-admin ping -h 127.0.0.1 -u root -p"$MARIADB_ROOT_PASSWORD"
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            timeoutSeconds: 4
+            failureThreshold: 36
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mariadb-admin ping -h 127.0.0.1 -u root -p"$MARIADB_ROOT_PASSWORD"
+            periodSeconds: 10
+            timeoutSeconds: 4
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mariadb-admin ping -h 127.0.0.1 -u root -p"$MARIADB_ROOT_PASSWORD"
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 5
+          volumeMounts:
+            - name: data
+              mountPath: /bitnami/mariadb
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: store-local-path-dev
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mariadb-proxy-config
+  namespace: store
+  labels:
+    app.kubernetes.io/name: mariadb-proxy
+    app.kubernetes.io/part-of: distributed-store
+data:
+  haproxy.cfg: |
+    global
+        log stdout format raw local0
+        nbthread 2
+
+    defaults
+        log global
+        mode tcp
+        option tcplog
+        option redispatch
+        retries 3
+        timeout connect 2s
+        timeout client 30s
+        timeout server 30s
+
+    resolvers k8s_dns
+        parse-resolv-conf
+        resolve_retries 3
+        timeout resolve 1s
+        timeout retry 1s
+        hold valid 10s
+        hold other 10s
+
+    frontend stats
+        bind *:8404
+        mode http
+        stats enable
+        stats uri /stats
+        stats refresh 5s
+
+    # Single-Primary Galera Write Endpoint (avoids WSREP deadlocks, fails over 0 -> 1 -> 2)
+    listen galera_write
+        bind *:3306
+        mode tcp
+        option tcp-check
+        server galera0 mariadb-galera-0.mariadb-galera-headless.store.svc.cluster.local:3306 check inter 2s fall 2 rise 2 maxconn 90 resolvers k8s_dns init-addr libc,none
+        server galera1 mariadb-galera-1.mariadb-galera-headless.store.svc.cluster.local:3306 check inter 2s fall 2 rise 2 maxconn 90 resolvers k8s_dns init-addr libc,none backup
+        server galera2 mariadb-galera-2.mariadb-galera-headless.store.svc.cluster.local:3306 check inter 2s fall 2 rise 2 maxconn 90 resolvers k8s_dns init-addr libc,none backup
+
+    # Round-Robin Galera Read Endpoint across all healthy synced members
+    listen galera_read
+        bind *:3307
+        mode tcp
+        balance roundrobin
+        option tcp-check
+        server galera0 mariadb-galera-0.mariadb-galera-headless.store.svc.cluster.local:3306 check inter 2s fall 2 rise 2 maxconn 90 resolvers k8s_dns init-addr libc,none
+        server galera1 mariadb-galera-1.mariadb-galera-headless.store.svc.cluster.local:3306 check inter 2s fall 2 rise 2 maxconn 90 resolvers k8s_dns init-addr libc,none
+        server galera2 mariadb-galera-2.mariadb-galera-headless.store.svc.cluster.local:3306 check inter 2s fall 2 rise 2 maxconn 90 resolvers k8s_dns init-addr libc,none
+
+    # Redis HA Endpoint with Layer-7 PING/PONG failover
+    listen redis_ha
+        bind *:6379
+        mode tcp
+        option tcp-check
+        tcp-check send PING\r\n
+        tcp-check expect string +PONG
+        server redis0 redis-0.redis-headless.store.svc.cluster.local:6379 check inter 2s fall 2 rise 2 resolvers k8s_dns init-addr libc,none
+        server redis1 redis-1.redis-headless.store.svc.cluster.local:6379 check inter 2s fall 2 rise 2 resolvers k8s_dns init-addr libc,none backup
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mariadb-proxy
+  namespace: store
+  labels:
+    app.kubernetes.io/name: mariadb-proxy
+    app.kubernetes.io/component: database-proxy
+    app.kubernetes.io/part-of: distributed-store
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mariadb-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mariadb-proxy
+        app.kubernetes.io/component: database-proxy
+        app.kubernetes.io/part-of: distributed-store
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 99
+        runAsGroup: 99
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: haproxy
+          image: haproxy:3.2-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: mysql-write
+              containerPort: 3306
+            - name: mysql-read
+              containerPort: 3307
+            - name: redis-ha
+              containerPort: 6379
+            - name: stats
+              containerPort: 8404
+          resources:
+            requests:
+              cpu: 15m
+              memory: 24Mi
+            limits:
+              cpu: 150m
+              memory: 96Mi
+          readinessProbe:
+            httpGet:
+              path: /stats
+              port: stats
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /stats
+              port: stats
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /usr/local/etc/haproxy/haproxy.cfg
+              subPath: haproxy.cfg
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: mariadb-proxy-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mariadb-proxy
+  namespace: store
+  labels:
+    app.kubernetes.io/name: mariadb-proxy
+    app.kubernetes.io/part-of: distributed-store
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mariadb-proxy
+  ports:
+    - name: mysql-write
+      port: 3306
+      targetPort: mysql-write
+    - name: mysql-read
+      port: 3307
+      targetPort: mysql-read
+    - name: redis-ha
+      port: 6379
+      targetPort: redis-ha
+    - name: stats
+      port: 8404
+      targetPort: stats

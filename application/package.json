@@ -1,12 +1,28 @@
 {
   "name": "store-catalog-api",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "init-db": "node init-db.js",
+    "lint": "node --check config.js && node --check telemetry.js && node --check queue.js && node --check index.js && node --check init-db.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/exporter-metrics-otlp-http": "^0.200.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.200.0",
+    "@opentelemetry/instrumentation-amqplib": "^0.45.0",
+    "@opentelemetry/instrumentation-http": "^0.200.0",
+    "@opentelemetry/instrumentation-mongodb": "^0.54.0",
+    "@opentelemetry/instrumentation-mysql2": "^0.46.0",
+    "@opentelemetry/instrumentation-redis": "^0.46.0",
+    "@opentelemetry/resources": "^2.0.0",
+    "@opentelemetry/sdk-metrics": "^2.0.0",
+    "@opentelemetry/sdk-node": "^0.200.0",
+    "@opentelemetry/semantic-conventions": "^1.32.0",
+    "amqplib": "^0.10.5",
     "mongodb": "^6.17.0",
     "mysql2": "^3.14.1",
     "redis": "^5.5.6"

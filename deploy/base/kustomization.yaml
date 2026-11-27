@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - configmap-app.yaml
+  - configmap-catalog-sql.yaml
+  - web-deployment.yaml
+  - api-deployment.yaml
+  - worker-deployment.yaml
+  - catalog-init-job.yaml
+  - ingress.yaml
+  - networkpolicies.yaml

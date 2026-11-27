@@ -1,0 +1,53 @@
+# Phase 7 — CIS Kubernetes Benchmark Runner (kube-bench for K3s)
+# Execute on demand: kubectl apply -f deploy/platform/security/kube-bench-job.yaml
+# Inspect report:    kubectl logs -n kube-system job/kube-bench-cis
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kube-bench-cis
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: kube-bench
+    app.kubernetes.io/part-of: distributed-store
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kube-bench
+    spec:
+      hostPID: true
+      restartPolicy: Never
+      containers:
+        - name: kube-bench
+          image: aquasec/kube-bench:v0.9.3
+          imagePullPolicy: IfNotPresent
+          command: ["kube-bench", "run", "--benchmark", "k3s-cis-1.7"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 192Mi
+          volumeMounts:
+            - name: var-lib-rancher
+              mountPath: /var/lib/rancher
+              readOnly: true
+            - name: etc-rancher
+              mountPath: /etc/rancher
+              readOnly: true
+            - name: etc-systemd
+              mountPath: /etc/systemd
+              readOnly: true
+      volumes:
+        - name: var-lib-rancher
+          hostPath:
+            path: /var/lib/rancher
+        - name: etc-rancher
+          hostPath:
+            path: /etc/rancher
+        - name: etc-systemd
+          hostPath:
+            path: /etc/systemd

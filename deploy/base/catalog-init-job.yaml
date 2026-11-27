@@ -1,0 +1,83 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: catalog-init
+  namespace: store
+  labels:
+    app.kubernetes.io/name: catalog-init
+    app.kubernetes.io/component: init-job
+    app.kubernetes.io/part-of: distributed-store
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: catalog-init
+        app.kubernetes.io/component: init-job
+        app.kubernetes.io/part-of: distributed-store
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: init-db
+          image: ghcr.io/dylansanchezz/3-tier-distributed-system/api:v2.1.0
+          imagePullPolicy: IfNotPresent
+          command: ["node", "init-db.js"]
+          envFrom:
+            - configMapRef:
+                name: store-app-config
+          env:
+            - name: CATALOG_SQL_PATH
+              value: "/app/database/catalog.sql"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: store-db-secrets
+                  key: CATALOG_DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: store-db-secrets
+                  key: CATALOG_DB_PASSWORD
+            - name: MONGO_USER
+              valueFrom:
+                secretKeyRef:
+                  name: store-db-secrets
+                  key: MONGO_APP_USER
+            - name: MONGO_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: store-db-secrets
+                  key: MONGO_APP_PASSWORD
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: catalog-sql
+              mountPath: /app/database
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: catalog-sql
+          configMap:
+            name: catalog-sql
+        - name: tmp
+          emptyDir: {}

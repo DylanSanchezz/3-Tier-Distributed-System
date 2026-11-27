@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: store
+  labels:
+    app.kubernetes.io/part-of: distributed-store
+    # Baseline enforced on namespace so StatefulSet data pods (Bitnami/Mongo) run cleanly,
+    # while stateless workloads (web, api, worker) comply with strict 'restricted' Pod Security.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

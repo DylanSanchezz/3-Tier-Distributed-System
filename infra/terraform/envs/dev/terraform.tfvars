@@ -1,0 +1,9 @@
+cluster_name      = "store-k3s-dev"
+cluster_driver    = "k3d"
+apply_cluster     = false
+server_count      = 3
+node_subnet_cidr  = "172.32.0.0/24"
+metallb_ip_pool   = "172.32.0.240-172.32.0.250"
+http_host_port    = 8081
+https_host_port   = 8443
+node_memory_limit = ""

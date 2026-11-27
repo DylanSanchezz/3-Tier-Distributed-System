@@ -1,0 +1,59 @@
+# Phase 8 — Kubernetes Chaos Engineering Scenarios (Chaos Mesh CRs)
+# Ports ENTREGABLES/6_poc_chaos_monkey scenarios to Kubernetes to verify SLOs >= 99.5%.
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: chaos-kill-api-pod
+  namespace: store
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces: ["store"]
+    labelSelectors:
+      app.kubernetes.io/name: store-api
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: chaos-kill-galera-node
+  namespace: store
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces: ["store"]
+    labelSelectors:
+      app.kubernetes.io/name: mariadb-galera
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: chaos-kill-rabbitmq-node
+  namespace: store
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces: ["store"]
+    labelSelectors:
+      app.kubernetes.io/name: rabbitmq
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: chaos-api-network-latency
+  namespace: store
+spec:
+  action: delay
+  mode: one
+  selector:
+    namespaces: ["store"]
+    labelSelectors:
+      app.kubernetes.io/name: store-api
+  delay:
+    latency: "120ms"
+    correlation: "25"
+    jitter: "20ms"
+  duration: "60s"

@@ -1,12 +1,55 @@
-# 3-Tier Distributed System — High Availability, Cluster-Aware Routing & Resilience (V2)
+# 3-Tier Distributed System — Platform Migration to Kubernetes K3s HA, RabbitMQ, OTel/LGTM, Wazuh & CI/CD (V3)
 
-Sistema distribuido de **3 capas (Presentación, Aplicación y Datos)** en Alta Disponibilidad (HA), Resiliencia y Escalabilidad (**25 contenedores**). Implementa una arquitectura multinodo sin puntos únicos de fallo en datos utilizando **HAProxy 3.2** (incluyendo proxy cluster-aware `database-lb` con *Read/Write Split*), **Keepalived (VRRP VIPs)**, **Nginx (x3)**, **Node.js API (x3)**, **MariaDB Galera Cluster (x3)**, **MongoDB 8 Replica Set `rs0` (x3)**, **Redis 7 HA + Sentinel** y monitoreo activo en **Nagios Core**, validada con el plan integral **[`TEST-PLAN.md`](./TEST-PLAN.md) (Puntos 1 al 5)**.
+Sistema distribuido de **3 capas (Presentación, Aplicación y Datos)** evolucionado desde **Docker Compose HA (V2)** hacia una **plataforma Cloud-Native / DevSecOps en Kubernetes K3s de 3 nodos** siguiendo [`PLATFORM-MIGRATION-PLAN.md`](./MIGRATION-STATUS.md) (**Fases 0, 1, 2, 3, 4, 6, 7 y 8 implementadas y validadas en vivo**; *Fase 5 FluxCD omitida por alcance de clase para optimizar memoria RAM*). Docker Compose se conserva intacto como entorno local de desarrollo.
 
 ![Diagrama de Arquitectura V2](./ENTREGABLES/1_diagrama_arquitectura/diagrama_arquitectura_3_capas.jpg)
 
 ---
 
-## 📄 Documentación Principal (Acceso Rápido)
+## 🚀 Plataforma Migrada — Mapa de Fases ([`MIGRATION-STATUS.md`](./MIGRATION-STATUS.md))
+
+| Fase | Tecnología | Ubicación en el repo | Estado |
+|---|---|---|---|
+| **Fase 0 — Prerrequisitos** | Imágenes Alpine *non-root + read-only*, API 12-Factor, `/healthz` y `/readyz`, GHCR | [`application/`](./application/), [`web/`](./web/) | ✅ Validada |
+| **Fase 1 — IaC** | Terraform / OpenTofu (`network`, `k3s-nodes`, `storage`) + K3s HA 3 nodos (`dev`/`prod`) | [`infra/terraform/`](./infra/terraform/), [`scripts/setup-local-cluster.ps1`](./scripts/setup-local-cluster.ps1) | ✅ Validada |
+| **Fase 2 — Kubernetes** | Kustomize (`base`, `dev`, `prod`), Traefik HA DaemonSet, MetalLB VIP, HPAs, PDBs, NetworkPolicies *default-deny*, Operadores BD | [`deploy/base/`](./deploy/base/), [`deploy/overlays/`](./deploy/overlays/), [`deploy/platform/operators/`](./deploy/platform/operators/) | ✅ Validada |
+| **Fase 3 — Colas** | RabbitMQ HA 3 nodos (*quorum queues*, DLQ `reviews.dlq`) + microservicio `worker/` + esquemas JSON + KEDA | [`worker/`](./worker/), [`deploy/platform/rabbitmq/`](./deploy/platform/rabbitmq/) | ✅ Validada |
+| **Fase 4 — CI/CD** | GitHub Actions (`ci.yml` Trivy/TFLint/Checkov/kubeconform, `release.yml` GHCR+SBOM+Cosign OIDC, `terraform.yml`, Dependabot) | [`.github/workflows/`](./.github/workflows/), [`.github/dependabot.yml`](./.github/dependabot.yml) | ✅ Validada |
+| **Fase 5 — GitOps (FluxCD)** | *Omitida intencionalmente por instrucción de clase (ahorro ~500–800 MiB RAM)* | — | ⛔ Omitida |
+| **Fase 6 — Observabilidad** | OpenTelemetry (Browser + API + Worker + Collector `k8sattributes`) + Grafana LGTM (Loki/Tempo/Mimir/Grafana) + Nagios externo | [`deploy/platform/observability/`](./deploy/platform/observability/), [`nagios/external-k8s.cfg`](./nagios/external-k8s.cfg) | ✅ Validada |
+| **Fase 7 — Seguridad** | Wazuh Manager + 3 Agents DaemonSet + reglas auditoría K3s, `cert-manager` TLS, RBAC mínimo privilegio, Rate Limiting, MongoDB `store_reviews_app`, CIS `kube-bench`, Kyverno/Cosign, SOPS/ESO | [`deploy/platform/wazuh/`](./deploy/platform/wazuh/), [`deploy/platform/cert-manager/`](./deploy/platform/cert-manager/), [`deploy/platform/security/`](./deploy/platform/security/), [`.sops.yaml`](./.sops.yaml) | ✅ Validada |
+| **Fase 8 — Cutover y Caos** | Guía Cutover paralelo + pesos DNS, Chaos Mesh + pruebas en vivo (`100%` disponibilidad), Backup/Restore automatizado y 4 Runbooks | [`docs/cutover-and-dns-weights.md`](./docs/cutover-and-dns-weights.md), [`docs/runbooks/`](./docs/runbooks/), [`deploy/platform/chaos/`](./deploy/platform/chaos/), [`deploy/platform/backups/`](./deploy/platform/backups/), [`scripts/`](./scripts/) | ✅ Validada |
+
+---
+
+## ⚡ Despliegue Rápido en Kubernetes (K3s HA 3 nodos — ~4.6 GiB RAM)
+
+```powershell
+# 1. Crear clúster K3s HA 3 nodos + construir/importar imágenes
+.\scripts\setup-local-cluster.ps1 -Driver k3d -BuildAndImport
+
+# 2. Instalar MetalLB + Traefik HA DaemonSet
+.\deploy\platform\operators\install-operators.ps1 -MetalLBOnly
+
+# 3. Instalar cert-manager + certificados TLS
+helm upgrade --install cert-manager jetstack/cert-manager --namespace cert-manager --create-namespace --set crds.enabled=true --wait
+kubectl apply -f deploy/platform/cert-manager/issuers-and-certs.yaml
+
+# 4. Desplegar aplicación, datos HA, RabbitMQ, Observabilidad (LGTM + OTel), Seguridad y Wazuh
+kubectl apply -k deploy/overlays/dev
+kubectl apply -k deploy/platform/wazuh
+
+# 5. Validar Backup/Restore y Chaos Engineering en vivo
+.\scripts\k8s-backup-restore.ps1
+.\scripts\k8s-chaos-test.ps1
+```
+
+* **Storefront HTTP:** `http://localhost:8081/` · **HTTPS (cert-manager TLS):** `https://localhost:8443/`
+* **Grafana LGTM (Dashboard `store-red-slo` + Tempo + Loki + Prometheus):** `http://localhost:8081/grafana/`
+
+---
+
+## 📄 Documentación Anterior (V2 Docker Compose HA)
 
 * ✅ **[ToDo.md](./ToDo.md)**: Checklist de mejoras arquitectónicas completadas (**MongoDB Replica Set `2.1`**, **Redis HA + Disposable Cache `2.2` y `2.3`**, y **Enrutamiento Cluster-Aware de Galera `3.1–3.4`**).
 * 🧪 **[REPORTE_TEST_PLAN_1_AL_5.md](./ENTREGABLES/7_test_plan_completo/REPORTE_TEST_PLAN_1_AL_5.md)**: Evidencia y resultados reales medidos de los **puntos 1 al 5** de [`TEST-PLAN.md`](./TEST-PLAN.md) (*Baseline, Performance `ab`/`Siege`/`JMeter`, HA Failover, Chaos Engineering y Observabilidad*).

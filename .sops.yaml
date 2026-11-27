@@ -1,0 +1,10 @@
+# Phase 7 — SOPS (age) encryption rules for production secrets
+# Encrypt secrets before committing:
+#   age-keygen -o store-prod.agekey
+#   sops --encrypt --in-place deploy/overlays/prod/secrets-prod.enc.yaml
+creation_rules:
+  - path_regex: deploy/overlays/prod/.*secrets.*\.yaml$
+    encrypted_regex: "^(data|stringData)$"
+    age: "age1replacewithyourpublickeyfromagekeygenxxxxxxxxxxxxxxxxxxxxxx"
+  - path_regex: infra/terraform/envs/prod/.*\.tfvars$
+    age: "age1replacewithyourpublickeyfromagekeygenxxxxxxxxxxxxxxxxxxxxxx"

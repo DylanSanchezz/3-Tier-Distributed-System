@@ -1,0 +1,84 @@
+# Phase 7 — cert-manager issued TLS certificates for Wazuh Indexer, Manager & Dashboard
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-indexer-cert
+  namespace: wazuh
+spec:
+  secretName: wazuh-indexer-cert
+  duration: 2160h
+  renewBefore: 360h
+  commonName: wazuh-indexer
+  subject:
+    organizations: ["Wazuh"]
+  dnsNames:
+    - wazuh-indexer
+    - wazuh-indexer.wazuh
+    - wazuh-indexer.wazuh.svc
+    - wazuh-indexer.wazuh.svc.cluster.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  issuerRef:
+    name: store-ca-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-admin-cert
+  namespace: wazuh
+spec:
+  secretName: wazuh-admin-cert
+  duration: 2160h
+  renewBefore: 360h
+  commonName: admin
+  subject:
+    organizations: ["Wazuh"]
+  issuerRef:
+    name: store-ca-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-dashboard-cert
+  namespace: wazuh
+spec:
+  secretName: wazuh-dashboard-cert
+  duration: 2160h
+  renewBefore: 360h
+  commonName: wazuh-dashboard
+  subject:
+    organizations: ["Wazuh"]
+  dnsNames:
+    - wazuh-dashboard
+    - wazuh-dashboard.wazuh.svc.cluster.local
+    - localhost
+  issuerRef:
+    name: store-ca-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-manager-cert
+  namespace: wazuh
+spec:
+  secretName: wazuh-manager-cert
+  duration: 2160h
+  renewBefore: 360h
+  commonName: wazuh-manager
+  subject:
+    organizations: ["Wazuh"]
+  dnsNames:
+    - wazuh-manager
+    - wazuh-manager.wazuh.svc.cluster.local
+  issuerRef:
+    name: store-ca-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io

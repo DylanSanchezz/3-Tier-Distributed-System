@@ -1,0 +1,81 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: store-web
+  namespace: store
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: nginx
+          imagePullPolicy: Always
+          resources:
+            requests:
+              cpu: 50m
+              memory: 48Mi
+            limits:
+              cpu: 300m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: store-api
+  namespace: store
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: api
+          imagePullPolicy: Always
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: store-app-config
+  namespace: store
+data:
+  DEPLOY_ENV: "prod"
+  DB_HOST: "store-maxscale"
+  DB_WRITE_HOST: "store-maxscale"
+  DB_READ_HOST: "store-maxscale"
+  DB_WRITE_PORT: "3306"
+  DB_READ_PORT: "3307"
+  MONGO_HOST: "store-mongodb-0.store-mongodb-svc,store-mongodb-1.store-mongodb-svc,store-mongodb-2.store-mongodb-svc"
+  REDIS_HOST: "store-redis-replication"
+  REDIS_PORT: "6379"
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: store-ingress
+  namespace: store
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  tls:
+    - hosts:
+        - store.example.local
+      secretName: store-ingress-tls
+  rules:
+    - host: store.example.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: store-web
+                port:
+                  number: 80

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://distributed-store.local/schemas/catalog-changed.schema.json",
+  "title": "CatalogChangedEvent",
+  "type": "object",
+  "required": ["cacheKeys", "reason", "triggeredAt"],
+  "properties": {
+    "cacheKeys": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "^store:[a-zA-Z0-9:_-]+$" }
+    },
+    "reason": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "triggeredBy": { "type": "string" },
+    "triggeredAt": { "type": "string", "format": "date-time" }
+  }
+}

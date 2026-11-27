@@ -1,0 +1,6 @@
+site1/
+site2/
+site3/
+nginx.conf
+.DS_Store
+*.md

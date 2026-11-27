@@ -1,0 +1,37 @@
+# Reference Helm values for distributed production Grafana LGTM stack + OTel DaemonSet/Gateway
+# Deploy in production clusters (>16 GiB RAM) via Helm:
+#   helm repo add grafana https://grafana.github.io/helm-charts
+#   helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+#   helm upgrade --install lgtm-stack grafana/lgtm-distributed -n observability -f prod-lgtm-helm-values.yaml
+loki:
+  deploymentMode: SimpleScalable
+  singleBinary:
+    replicas: 0
+  backend:
+    replicas: 2
+  read:
+    replicas: 2
+  write:
+    replicas: 2
+tempo:
+  replicas: 2
+  retention: 168h
+mimir:
+  ingester:
+    replicas: 3
+  querier:
+    replicas: 2
+grafana:
+  replicas: 2
+  persistence:
+    enabled: true
+    storageClassName: store-local-path-prod
+otelCollectorAgent:
+  mode: daemonset
+  presets:
+    logsCollection:
+      enabled: true
+    kubeletMetrics:
+      enabled: true
+    kubernetesAttributes:
+      enabled: true

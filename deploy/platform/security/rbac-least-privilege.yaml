@@ -1,0 +1,59 @@
+# Phase 7 — Least-Privilege RBAC & ServiceAccounts (zero cluster-admin, no token automount)
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: store-web-sa
+  namespace: store
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: store-api-sa
+  namespace: store
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: store-worker-sa
+  namespace: store
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: store-readonly-auditor
+  namespace: store
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: store-readonly-auditor
+  namespace: store
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: store-readonly-auditor
+  namespace: store
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: store-readonly-auditor
+subjects:
+  - kind: ServiceAccount
+    name: store-readonly-auditor
+    namespace: store

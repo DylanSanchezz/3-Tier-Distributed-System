@@ -1,0 +1,127 @@
+name: CI — Lint, Test, Security Scan & Manifest Validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api-lint-test:
+    name: API & Worker Lint & Unit Tests
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        dir: [application, worker]
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ${{ matrix.dir }}/package.json
+      - run: npm install --no-audit --no-fund
+      - run: npm run lint
+      - run: npm test
+
+  container-build-scan:
+    name: Build & Trivy Scan (${{ matrix.component }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: web
+            context: ./web
+            image: store-web:ci
+          - component: api
+            context: ./application
+            image: store-api:ci
+          - component: worker
+            context: ./worker
+            image: store-worker:ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          load: true
+          tags: ${{ matrix.image }}
+          build-args: |
+            APP_VERSION=ci
+            GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ matrix.image }}
+          format: sarif
+          output: trivy-${{ matrix.component }}.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Upload Trivy SARIF report
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-${{ matrix.component }}.sarif
+          category: trivy-${{ matrix.component }}
+
+  terraform-validate:
+    name: Terraform fmt, validate, tflint & checkov
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.4"
+      - name: Terraform format check
+        run: terraform fmt -check -recursive infra/terraform
+      - name: Terraform validate (dev & prod)
+        run: |
+          for env in dev prod; do
+            echo "==> Validating infra/terraform/envs/$env"
+            terraform -chdir="infra/terraform/envs/$env" init -backend=false -input=false
+            terraform -chdir="infra/terraform/envs/$env" validate
+          done
+      - uses: terraform-linters/setup-tflint@v4
+      - name: Run TFLint
+        run: |
+          tflint --init --config="$(pwd)/infra/terraform/.tflint.hcl"
+          tflint --recursive --config="$(pwd)/infra/terraform/.tflint.hcl" infra/terraform
+      - name: Checkov IaC security scan
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: infra/terraform
+          config_file: .checkov.yaml
+          soft_fail: false
+
+  k8s-manifest-validate:
+    name: Kubernetes Kustomize & kubeconform
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar -xz -C /usr/local/bin kubeconform
+      - name: Build & validate Kustomize overlays
+        shell: bash
+        run: |
+          set -euo pipefail
+          for overlay in dev prod; do
+            echo "==> Validating deploy/overlays/$overlay"
+            kubectl kustomize "deploy/overlays/$overlay" | kubeconform -strict -ignore-missing-schemas -summary
+          done

@@ -1,28 +1,28 @@
 import { readFile } from "node:fs/promises";
 import { MongoClient } from "mongodb";
 import mysql from "mysql2/promise";
+import { loadConfig } from "./config.js";
 
-const required = (name) => {
-  const value = process.env[name];
-  if (!value) {
-    throw new Error(`Missing required environment variable: ${name}`);
-  }
-  return value;
-};
+const config = loadConfig(process.env, { requireRedis: false });
+const schemaPath = process.env.CATALOG_SQL_PATH || new URL("./database/catalog.sql", import.meta.url);
 
 const connectToMariaDb = async () => {
   for (let attempt = 1; attempt <= 30; attempt += 1) {
     try {
       return await mysql.createConnection({
-        host: required("DB_HOST"),
-        port: Number(process.env.DB_WRITE_PORT || process.env.DB_PORT || 3306),
-        database: required("DB_NAME"),
-        user: required("DB_USER"),
-        password: required("DB_PASSWORD"),
+        host: config.mariadb.writeHost,
+        port: config.mariadb.writePort,
+        database: config.mariadb.database,
+        user: config.mariadb.user,
+        password: config.mariadb.password,
         multipleStatements: true,
+        connectTimeout: config.mariadb.connectTimeoutMs,
       });
     } catch (error) {
-      if (!["ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", "PROTOCOL_CONNECTION_LOST"].includes(error.code) || attempt === 30) {
+      if (
+        !["ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", "PROTOCOL_CONNECTION_LOST", "ENOTFOUND"].includes(error.code) ||
+        attempt === 30
+      ) {
         throw error;
       }
       console.log(`MariaDB proxy is not ready; retrying (${attempt}/30)`);
@@ -35,36 +35,29 @@ const connectToMariaDb = async () => {
 const connection = await connectToMariaDb();
 
 try {
-  const schema = await readFile(new URL("./database/catalog.sql", import.meta.url), "utf8");
+  const schema = await readFile(schemaPath, "utf8");
   await connection.query(schema);
   console.log("Product catalog schema initialized via cluster-aware write proxy");
 } finally {
   await connection.end();
 }
 
-const defaultMongoPort = Number(process.env.MONGO_PORT || 27017);
-const mongoHosts = required("MONGO_HOST")
-  .split(",")
-  .map((host) => host.trim())
-  .filter(Boolean)
-  .map((host) => (host.includes(":") ? host : `${host}:${defaultMongoPort}`))
-  .join(",");
-
 for (let attempt = 1; attempt <= 20; attempt += 1) {
-  const mongo = new MongoClient(
-    `mongodb://${mongoHosts}/${encodeURIComponent(required("MONGO_DB"))}?replicaSet=rs0`,
-    {
-      auth: {
-        username: required("MONGO_USER"),
-        password: required("MONGO_PASSWORD"),
-      },
-      authSource: "admin",
-      serverSelectionTimeoutMS: 5000,
-    },
-  );
+  const mongoOptions = {
+    serverSelectionTimeoutMS: Math.max(config.mongodb.serverSelectionTimeoutMS, 5000),
+  };
+  if (config.mongodb.username && config.mongodb.password) {
+    mongoOptions.auth = {
+      username: config.mongodb.username,
+      password: config.mongodb.password,
+    };
+    mongoOptions.authSource = config.mongodb.authSource;
+  }
+
+  const mongo = new MongoClient(config.mongodb.uri, mongoOptions);
   try {
     await mongo.connect();
-    const reviews = mongo.db(required("MONGO_DB")).collection("product_reviews");
+    const reviews = mongo.db(config.mongodb.database).collection("product_reviews");
     await reviews.createIndex({ sku: 1, createdAt: -1 });
     await reviews.updateOne(
       { sampleId: "sample-st-001" },
@@ -95,13 +88,14 @@ for (let attempt = 1; attempt <= 20; attempt += 1) {
       { upsert: true },
     );
     await reviews.createIndex({ sampleId: 1 }, { unique: true, sparse: true });
-    console.log("Product reviews initialized in MongoDB Replica Set (rs0)");
+    await reviews.createIndex({ idempotencyKey: 1 }, { unique: true, sparse: true });
+    console.log("Product reviews & idempotency indexes initialized in MongoDB");
     await mongo.close();
     break;
   } catch (error) {
     await mongo.close().catch(() => {});
     if (attempt === 20) throw error;
-    console.log(`Waiting for MongoDB Replica Set rs0 primary election (${attempt}/20): ${error.message}`);
+    console.log(`Waiting for MongoDB primary election (${attempt}/20): ${error.message}`);
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
 }

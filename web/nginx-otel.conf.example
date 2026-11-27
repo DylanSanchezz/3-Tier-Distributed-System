@@ -1,0 +1,15 @@
+# Reference configuration for Nginx OpenTelemetry native module (ngx_otel_module)
+# Used when building with nginx-module-otel in production overlays.
+# In dev, W3C traceparent/tracestate headers are propagated directly in nginx.conf.template
+# to keep Nginx pod RAM at ~15 MiB.
+#
+# load_module modules/ngx_otel_module.so;
+#
+# http {
+#     otel_exporter {
+#         endpoint otel-collector.observability.svc.cluster.local:4317;
+#     }
+#     otel_service_name store-web-nginx;
+#     otel_trace on;
+#     otel_trace_context propagate;
+# }

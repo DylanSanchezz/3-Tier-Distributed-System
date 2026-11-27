@@ -1,0 +1,8 @@
+# Example remote state backend with state locking (Terraform >= 1.10 native lockfile or DynamoDB)
+# Usage: terraform init -reconfigure -backend-config=backend-remote.hcl
+bucket         = "distributed-store-tfstate"
+key            = "k3s/dev/terraform.tfstate"
+region         = "us-east-1"
+encrypt        = true
+use_lockfile   = true
+dynamodb_table = "distributed-store-tfstate-locks"

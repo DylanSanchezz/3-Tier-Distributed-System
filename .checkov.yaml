@@ -1,0 +1,15 @@
+# Checkov static security analysis configuration for Terraform, Dockerfiles, and Kubernetes manifests.
+compact: true
+quiet: false
+soft-fail: false
+framework:
+  - terraform
+  - dockerfile
+  - kubernetes
+skip-path:
+  - ENTREGABLES
+  - infra/terraform/envs/dev/generated
+  - infra/terraform/envs/prod/generated
+skip-check:
+  # Local Compose/dev files are intentionally kept for local developer workflows
+  - CKV_DOCKER_7

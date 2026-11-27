@@ -1,0 +1,70 @@
+# Phase 6 & Phase 3 — SLO Definitions, Burn-Rate Alerts, Galera Health & RabbitMQ Queue Alerts
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: store-alert-rules
+  namespace: observability
+  labels:
+    app.kubernetes.io/part-of: distributed-store
+data:
+  alerts.yaml: |
+    groups:
+      - name: store-slo-burn-rate
+        interval: 30s
+        rules:
+          # SLO 1: Availability >= 99.5% (error budget 0.5%)
+          - alert: StoreAvailabilityFastBurn
+            expr: |
+              (sum(rate(store_http_request_duration_ms_count{status_code=~"5.."}[5m]))
+               / clamp_min(sum(rate(store_http_request_duration_ms_count[5m])), 1)) > 0.05
+            for: 2m
+            labels:
+              severity: critical
+              slo: availability-99.5
+            annotations:
+              summary: "Store API availability SLO fast burn (>5% 5xx error rate)"
+          # SLO 2: p95 Latency < 250ms
+          - alert: StoreLatencySLOBreach
+            expr: |
+              histogram_quantile(0.95, sum(rate(store_http_request_duration_ms_bucket[5m])) by (le)) > 250
+            for: 5m
+            labels:
+              severity: warning
+              slo: p95-latency-250ms
+            annotations:
+              summary: "Store API p95 latency exceeded 250ms SLO threshold"
+          # Cache efficiency alert
+          - alert: StoreCacheHitRateLow
+            expr: |
+              (sum(rate(store_cache_hits_total[10m]))
+               / clamp_min(sum(rate(store_cache_hits_total[10m])) + sum(rate(store_cache_misses_total[10m])), 1)) < 0.50
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Redis catalog cache hit rate fell below 50%"
+
+      - name: store-rabbitmq-queues
+        interval: 30s
+        rules:
+          - alert: RabbitMQReviewsQueueBacklog
+            expr: rabbitmq_queue_messages_ready{queue="reviews.created"} > 100
+            for: 3m
+            labels:
+              severity: warning
+            annotations:
+              summary: "reviews.created queue depth exceeded 100 messages (check worker scaling)"
+          - alert: RabbitMQReviewsConsumerLag
+            expr: rabbitmq_queue_consumers{queue="reviews.created"} == 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "No active consumers attached to reviews.created"
+          - alert: RabbitMQReviewsDLQNonEmpty
+            expr: rabbitmq_queue_messages{queue="reviews.dlq"} > 0 or increase(store_worker_dlq_total[5m]) > 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Messages detected in reviews.dlq dead-letter queue — manual triage required"

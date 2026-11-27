@@ -1,92 +1,89 @@
+// Initialize OpenTelemetry BEFORE importing HTTP/DB/Queue modules so auto-instrumentation patches cleanly.
+import { initTelemetry, shutdownTelemetry, createStoreMetrics, getActiveTraceId } from "./telemetry.js";
+initTelemetry(process.env.OTEL_SERVICE_NAME || "store-catalog-api");
+
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { MongoClient } from "mongodb";
 import mysql from "mysql2/promise";
 import { createClient } from "redis";
+import { loadConfig } from "./config.js";
+import {
+  StoreQueuePublisher,
+  QUEUE_REVIEWS_CREATED,
+  QUEUE_CATALOG_CHANGED,
+  QUEUE_CATALOG_REFRESH,
+} from "./queue.js";
 
-const required = (name) => {
-  const value = process.env[name];
-  if (!value) {
-    throw new Error(`Missing required environment variable: ${name}`);
-  }
-  return value;
-};
-
-// ToDo 3.3 & 3.4: Cluster-aware Read/Write routing pools with bounded connection limits
-// Formula: Replicas * (READ_LIMIT + WRITE_LIMIT) << MariaDB max_connections (300)
-// Default: 3 replicas * (5 read + 2 write) = 21 max connections (scales safely to ~40 replicas).
-const readPoolLimit = Number(process.env.DB_READ_POOL_LIMIT || 5);
-const writePoolLimit = Number(process.env.DB_WRITE_POOL_LIMIT || 2);
-const poolQueueLimit = Number(process.env.DB_POOL_QUEUE_LIMIT || 50);
+const config = loadConfig();
+const storeMetrics = createStoreMetrics("store-catalog-api");
+const publisher = new StoreQueuePublisher(config.rabbitmq);
 
 const sharedDbConfig = {
-  host: required("DB_HOST"),
-  database: required("DB_NAME"),
-  user: required("DB_USER"),
-  password: required("DB_PASSWORD"),
+  database: config.mariadb.database,
+  user: config.mariadb.user,
+  password: config.mariadb.password,
   waitForConnections: true,
-  queueLimit: poolQueueLimit,
-  connectTimeout: 5000,
+  queueLimit: config.mariadb.poolQueueLimit,
+  connectTimeout: config.mariadb.connectTimeoutMs,
   enableKeepAlive: true,
   keepAliveInitialDelay: 10000,
 };
 
-// Read pool -> database-lb:3307 (Round-Robin across all Synced Galera nodes)
 const readPool = mysql.createPool({
   ...sharedDbConfig,
-  port: Number(process.env.DB_READ_PORT || 3307),
-  connectionLimit: readPoolLimit,
-  maxIdle: Math.min(2, readPoolLimit),
+  host: config.mariadb.readHost,
+  port: config.mariadb.readPort,
+  connectionLimit: config.mariadb.readPoolLimit,
+  maxIdle: Math.min(2, config.mariadb.readPoolLimit),
   idleTimeout: 30000,
 });
 
-// Write pool -> database-lb:3306 (Single-Primary Writer with automatic failover)
 const writePool = mysql.createPool({
   ...sharedDbConfig,
-  port: Number(process.env.DB_WRITE_PORT || process.env.DB_PORT || 3306),
-  connectionLimit: writePoolLimit,
-  maxIdle: Math.min(1, writePoolLimit),
+  host: config.mariadb.writeHost,
+  port: config.mariadb.writePort,
+  connectionLimit: config.mariadb.writePoolLimit,
+  maxIdle: Math.min(1, config.mariadb.writePoolLimit),
   idleTimeout: 30000,
 });
 
-// ToDo 2.1: MongoDB 3-node Replica Set (rs0) with secondaryPreferred read routing
-const defaultMongoPort = Number(process.env.MONGO_PORT || 27017);
-const mongoHosts = required("MONGO_HOST")
-  .split(",")
-  .map((host) => host.trim())
-  .filter(Boolean)
-  .map((host) => (host.includes(":") ? host : `${host}:${defaultMongoPort}`))
-  .join(",");
+const mongoOptions = {
+  serverSelectionTimeoutMS: config.mongodb.serverSelectionTimeoutMS,
+  maxPoolSize: config.mongodb.maxPoolSize,
+};
+if (config.mongodb.username && config.mongodb.password) {
+  mongoOptions.auth = {
+    username: config.mongodb.username,
+    password: config.mongodb.password,
+  };
+  mongoOptions.authSource = config.mongodb.authSource;
+}
+const mongo = new MongoClient(config.mongodb.uri, mongoOptions);
 
-const mongo = new MongoClient(
-  `mongodb://${mongoHosts}/${encodeURIComponent(required("MONGO_DB"))}?replicaSet=rs0&readPreference=secondaryPreferred`,
-  {
-    auth: {
-      username: required("MONGO_USER"),
-      password: required("MONGO_PASSWORD"),
-    },
-    authSource: "admin",
-    serverSelectionTimeoutMS: 3000,
-    maxPoolSize: 10,
-  },
-);
-
-// ToDo 2.2 & 2.3: Redis HA endpoint treated as a disposable Cache-Aside layer (graceful DB fallback)
-const redis = createClient({
+const redisOptions = {
   disableOfflineQueue: true,
   socket: {
-    host: required("REDIS_HOST"),
-    port: Number(process.env.REDIS_PORT || 6379),
-    connectTimeout: 1500,
+    host: config.redis.host,
+    port: config.redis.port,
+    connectTimeout: config.redis.connectTimeoutMs,
     reconnectStrategy: (retries) => Math.min(retries * 200, 1500),
   },
-});
+};
+if (config.redis.username) redisOptions.username = config.redis.username;
+if (config.redis.password) redisOptions.password = config.redis.password;
+
+const redis = createClient(redisOptions);
 redis.on("error", (error) => console.error("Redis client error:", error.message));
 
-const withCacheTimeout = (promise, ms = 400) =>
+const withTimeout = (promise, ms, label = "operation") =>
   Promise.race([
     promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error("Redis disposable cache timeout")), ms)),
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timeout (${ms}ms)`)), ms)),
   ]);
+
+const withCacheTimeout = (promise, ms = config.redis.opTimeoutMs) =>
+  withTimeout(promise, ms, "Redis disposable cache");
 
 class HttpError extends Error {
   constructor(statusCode, message, trace) {
@@ -114,38 +111,150 @@ const readJsonBody = async (request) => {
   }
 };
 
-const sendJson = (response, statusCode, payload, trace = []) => {
-  response.writeHead(statusCode, {
+const sendJson = (response, statusCode, payload, traceSteps = [], startTimeMs = null) => {
+  const headers = {
     "content-type": "application/json; charset=utf-8",
-    "x-request-trace": trace.join(" -> "),
-  });
+  };
+  if (traceSteps.length > 0) {
+    headers["x-request-trace"] = traceSteps.join(" -> ");
+  }
+  const traceId = getActiveTraceId();
+  if (traceId) {
+    headers["x-trace-id"] = traceId;
+  }
+  if (startTimeMs !== null) {
+    const durationMs = Number((performance.now() - startTimeMs).toFixed(2));
+    headers["x-response-time-ms"] = String(durationMs);
+    storeMetrics.httpDurationMs.record(durationMs, { status_code: statusCode });
+  }
+  response.writeHead(statusCode, headers);
   response.end(JSON.stringify(payload));
 };
 
-const start = async () => {
-  try {
-    await mongo.connect();
-  } catch (err) {
-    console.warn("Initial MongoDB Replica Set connection warning:", err.message);
+let isShuttingDown = false;
+let mongoConnected = false;
+let mongoConnectPromise = null;
+
+const ensureMongoConnected = async () => {
+  if (mongoConnected) return;
+  if (!mongoConnectPromise) {
+    mongoConnectPromise = mongo
+      .connect()
+      .then(() => {
+        mongoConnected = true;
+      })
+      .catch((err) => {
+        mongoConnected = false;
+        throw err;
+      })
+      .finally(() => {
+        mongoConnectPromise = null;
+      });
   }
-  try {
-    await redis.connect();
-  } catch (err) {
-    console.warn("Initial Redis connection failed, continuing in disposable-cache mode:", err.message);
+  await mongoConnectPromise;
+};
+
+const checkReadiness = async () => {
+  if (isShuttingDown) {
+    return { ready: false, checks: { shutdown: "in-progress" } };
   }
 
-  const reviews = mongo.db(required("MONGO_DB")).collection("product_reviews");
-  const productsCacheKey = "store:products:cheapest";
+  const checks = {
+    mariadbRead: "down",
+    mariadbWrite: "down",
+    mongodb: "down",
+    redis: "disposable-bypass",
+    rabbitmq: publisher.enabled ? "down" : "disabled",
+  };
+
+  const [readResult, writeResult, mongoResult, redisResult, rabbitResult] = await Promise.allSettled([
+    withTimeout(readPool.query("SELECT 1 AS ok"), 2000, "mariadb-read"),
+    withTimeout(writePool.query("SELECT 1 AS ok"), 2000, "mariadb-write"),
+    withTimeout(
+      ensureMongoConnected().then(() =>
+        mongo.db().command({ ping: 1 }, { readPreference: "secondaryPreferred" }),
+      ),
+      2500,
+      "mongodb",
+    ),
+    redis.isReady ? withCacheTimeout(redis.ping()) : Promise.reject(new Error("not-ready")),
+    publisher.enabled ? publisher.ensureConnected() : Promise.resolve(false),
+  ]);
+
+  if (readResult.status === "fulfilled") checks.mariadbRead = "ok";
+  if (writeResult.status === "fulfilled") checks.mariadbWrite = "ok";
+  if (mongoResult.status === "fulfilled") checks.mongodb = "ok";
+  if (redisResult.status === "fulfilled") checks.redis = "ok";
+  if (publisher.enabled && rabbitResult.status === "fulfilled" && rabbitResult.value === true) {
+    checks.rabbitmq = "ok";
+  }
+
+  const ready =
+    checks.mariadbRead === "ok" &&
+    checks.mariadbWrite === "ok" &&
+    checks.mongodb === "ok";
+
+  return { ready, checks };
+};
+
+// In-process single-flight promise to coalesce simultaneous cache misses within a single pod
+let inflightCatalogPromise = null;
+
+const start = async () => {
+  const reviews = mongo.db(config.mongodb.database).collection("product_reviews");
+  const productsCacheKey = config.redis.productsCacheKey;
+
+  void ensureMongoConnected().catch((err) => {
+    console.warn("Initial MongoDB connection warning (will retry automatically):", err.message);
+  });
+  void redis.connect().catch((err) => {
+    console.warn("Initial Redis connection failed, continuing in disposable-cache mode:", err.message);
+  });
+  if (publisher.enabled) {
+    void publisher.ensureConnected().catch(() => {});
+  }
 
   const server = createServer((request, response) => {
-    const trace = [
-      request.headers["x-presentation-lb"] || "presentation-lb-unknown",
-      request.headers["x-web-node"] || "web-node-unknown",
-      request.headers["x-application-lb"] || "application-lb-unknown",
-      process.env.APPLICATION_NODE || "app-node-unknown",
+    const startTimeMs = performance.now();
+    const traceSteps = [
+      request.headers["x-presentation-lb"] || "ingress",
+      request.headers["x-web-node"] || "web-node",
+      request.headers["x-application-lb"] || "k8s-service",
+      config.server.nodeName,
     ];
+
     void (async () => {
       const pathname = new URL(request.url, "http://localhost").pathname;
+
+      if (request.method === "GET" && pathname === "/healthz") {
+        if (isShuttingDown) {
+          sendJson(response, 503, { status: "shutting-down", node: config.server.nodeName });
+          return;
+        }
+        sendJson(response, 200, {
+          status: "alive",
+          service: "store-catalog-api",
+          version: config.server.version,
+          node: config.server.nodeName,
+          uptimeSeconds: Math.floor(process.uptime()),
+        });
+        return;
+      }
+
+      if (request.method === "GET" && pathname === "/readyz") {
+        const readiness = await checkReadiness();
+        sendJson(
+          response,
+          readiness.ready ? 200 : 503,
+          {
+            status: readiness.ready ? "ready" : "not-ready",
+            node: config.server.nodeName,
+            checks: readiness.checks,
+          },
+          traceSteps,
+        );
+        return;
+      }
 
       if (request.method === "GET" && pathname === "/health") {
         const [[[readRow]], [[writeRow]]] = await Promise.all([
@@ -154,81 +263,143 @@ const start = async () => {
         ]);
         let mongoStatus = "mongodb-rs0";
         try {
+          await ensureMongoConnected();
           await mongo.db().command({ ping: 1 }, { readPreference: "secondaryPreferred" });
         } catch {
           mongoStatus = "mongodb-rs0 (degraded)";
         }
         let redisStatus = "redis-ha";
         try {
-          if (redis.isReady) await withCacheTimeout(redis.ping(), 400);
+          if (redis.isReady) await withCacheTimeout(redis.ping());
           else redisStatus = "redis (disposable bypass)";
         } catch {
           redisStatus = "redis (disposable bypass)";
         }
+        const rabbitStatus = !publisher.enabled
+          ? "rabbitmq (disabled)"
+          : (await publisher.ensureConnected())
+            ? "rabbitmq-quorum"
+            : "rabbitmq (degraded)";
+
         sendJson(
           response,
           200,
           {
             status: "ok",
+            version: config.server.version,
+            node: config.server.nodeName,
+            otelEnabled: config.otel.enabled,
+            asyncReviews: config.rabbitmq.asyncReviews,
             routing: {
               readNode: readRow?.dbNode,
               writePrimary: writeRow?.dbNode,
-              pools: { readPoolLimit, writePoolLimit, poolQueueLimit },
+              pools: {
+                readPoolLimit: config.mariadb.readPoolLimit,
+                writePoolLimit: config.mariadb.writePoolLimit,
+                poolQueueLimit: config.mariadb.poolQueueLimit,
+              },
             },
           },
           [
-            ...trace,
+            ...traceSteps,
             `database-lb:read(${readRow?.dbNode || "galera"})`,
             `database-lb:write(${writeRow?.dbNode || "galera"})`,
             mongoStatus,
             redisStatus,
+            rabbitStatus,
           ],
+          startTimeMs,
         );
         return;
       }
 
       if (request.method === "GET" && pathname === "/") {
-        sendJson(response, 200, {
-          service: "store-catalog-api",
-          products: "/products/cheapest",
-          reviews: "/products/{sku}/reviews",
-        }, trace);
+        sendJson(
+          response,
+          200,
+          {
+            service: "store-catalog-api",
+            version: config.server.version,
+            node: config.server.nodeName,
+            otelEnabled: config.otel.enabled,
+            asyncReviews: config.rabbitmq.asyncReviews,
+            health: "/health",
+            liveness: "/healthz",
+            readiness: "/readyz",
+            products: "/products/cheapest",
+            reviews: "/products/{sku}/reviews",
+          },
+          traceSteps,
+          startTimeMs,
+        );
         return;
       }
 
       if (request.method === "GET" && pathname === "/products/cheapest") {
-        trace.push("redis-ha");
+        traceSteps.push("redis-ha");
         let cached = null;
         let redisAvailable = false;
         try {
           if (redis.isReady) {
-            cached = await withCacheTimeout(redis.get(productsCacheKey), 400);
+            cached = await withCacheTimeout(redis.get(productsCacheKey));
             redisAvailable = true;
           }
         } catch (err) {
           console.warn("Disposable Redis cache read bypass:", err.message);
         }
         if (cached) {
-          trace.push("cache hit");
-          sendJson(response, 200, JSON.parse(cached), trace);
+          storeMetrics.cacheHits.add(1, { key: productsCacheKey });
+          traceSteps.push("cache hit");
+          sendJson(response, 200, JSON.parse(cached), traceSteps, startTimeMs);
           return;
         }
-        trace[trace.length - 1] = redisAvailable ? "redis-ha (cache miss)" : "redis-ha (disposable fallback)";
-        const [products] = await readPool.execute(
-          "SELECT id, sku, name, description, price, @@hostname AS dbNode FROM products ORDER BY price ASC, id ASC LIMIT 10",
-        );
-        const dbNode = products[0]?.dbNode || "galera";
-        const cleanProducts = products.map(({ dbNode: _ignore, ...rest }) => rest);
-        trace.push(`database-lb:read (${dbNode})`);
+
+        storeMetrics.cacheMisses.add(1, { key: productsCacheKey });
+        traceSteps[traceSteps.length - 1] = redisAvailable ? "redis-ha (cache miss)" : "redis-ha (disposable fallback)";
+
+        // Phase 3 stampede protection: trigger async single-worker cache refresh when RabbitMQ is enabled,
+        // and coalesce concurrent misses inside this pod via single-flight promise.
+        if (publisher.enabled && publisher.isReady) {
+          void publisher
+            .publish(QUEUE_CATALOG_REFRESH, {
+              cacheKey: productsCacheKey,
+              requestedBy: config.server.nodeName,
+              requestedAt: new Date().toISOString(),
+            })
+            .catch(() => {});
+        }
+
+        if (!inflightCatalogPromise) {
+          inflightCatalogPromise = readPool
+            .execute(
+              "SELECT id, sku, name, description, price, @@hostname AS dbNode FROM products ORDER BY price ASC, id ASC LIMIT 10",
+            )
+            .then(([rows]) => {
+              const dbNode = rows[0]?.dbNode || "galera";
+              const cleanProducts = rows.map(({ dbNode: _ignore, ...rest }) => rest);
+              return { dbNode, cleanProducts };
+            })
+            .finally(() => {
+              inflightCatalogPromise = null;
+            });
+        }
+
+        const { dbNode, cleanProducts } = await inflightCatalogPromise;
+        traceSteps.push(`database-lb:read (${dbNode})`);
+
         if (redisAvailable && redis.isReady) {
           try {
-            await withCacheTimeout(redis.set(productsCacheKey, JSON.stringify(cleanProducts), { EX: 60 }), 400);
-            trace.push("redis-ha (cache write)");
+            await withCacheTimeout(
+              redis.set(productsCacheKey, JSON.stringify(cleanProducts), {
+                EX: config.redis.productsCacheTtlSeconds,
+              }),
+            );
+            traceSteps.push("redis-ha (cache write)");
           } catch {
-            trace.push("redis-ha (write skipped)");
+            traceSteps.push("redis-ha (write skipped)");
           }
         }
-        sendJson(response, 200, cleanProducts, trace);
+        sendJson(response, 200, cleanProducts, traceSteps, startTimeMs);
         return;
       }
 
@@ -237,24 +408,42 @@ const start = async () => {
         let clearedStatus = "redis-ha (delete catalog cache)";
         try {
           if (redis.isReady) {
-            removed = await withCacheTimeout(redis.del(productsCacheKey), 400);
+            removed = await withCacheTimeout(redis.del(productsCacheKey));
           } else {
             clearedStatus = "redis-ha (disposable offline)";
           }
         } catch {
           clearedStatus = "redis-ha (disposable offline)";
         }
+
+        let eventPublished = false;
+        if (publisher.enabled) {
+          try {
+            await publisher.publish(QUEUE_CATALOG_CHANGED, {
+              cacheKeys: [productsCacheKey],
+              reason: "manual-cache-clear",
+              triggeredBy: config.server.nodeName,
+              triggeredAt: new Date().toISOString(),
+            });
+            eventPublished = true;
+          } catch (err) {
+            console.warn("catalog.changed publish warning:", err.message);
+          }
+        }
+
         sendJson(
           response,
           200,
-          { cacheKey: productsCacheKey, cacheEntryRemoved: removed === 1 },
-          [...trace, clearedStatus],
+          { cacheKey: productsCacheKey, cacheEntryRemoved: removed === 1, eventPublished },
+          [...traceSteps, clearedStatus, ...(eventPublished ? ["rabbitmq (catalog.changed)"] : [])],
+          startTimeMs,
         );
         return;
       }
 
       const reviewMatch = pathname.match(/^\/products\/([A-Za-z0-9-]+)\/reviews$/);
       if (reviewMatch && request.method === "GET") {
+        await ensureMongoConnected();
         const productSku = reviewMatch[1];
         const [helloInfo, productReviews] = await Promise.all([
           mongo
@@ -265,7 +454,7 @@ const start = async () => {
             .find({ sku: productSku })
             .sort({ createdAt: -1 })
             .limit(50)
-            .project({ _id: 0, reviewer: 1, rating: 1, comment: 1, createdAt: 1 })
+            .project({ _id: 0, reviewer: 1, rating: 1, comment: 1, createdAt: 1, idempotencyKey: 1 })
             .toArray(),
         ]);
         const mongoMember = (helloInfo?.me || "rs0").split(":")[0];
@@ -273,7 +462,8 @@ const start = async () => {
           response,
           200,
           { sku: productSku, reviews: productReviews },
-          [...trace, `mongodb-rs0 (${mongoMember})`],
+          [...traceSteps, `mongodb-rs0 (${mongoMember})`],
+          startTimeMs,
         );
         return;
       }
@@ -299,35 +489,71 @@ const start = async () => {
         ) {
           throw new HttpError(400, "Provide reviewer, rating (1-5), and comment within the allowed lengths");
         }
-        // Use writePool (:3306 primary writer) + causal read consistency for write-path validation
+
         const [matches] = await writePool.execute("SELECT @@hostname AS dbNode FROM products WHERE sku = ? LIMIT 1", [
           reviewMatch[1],
         ]);
         const dbNode = matches[0]?.dbNode || "galera";
-        trace.push(`database-lb:write (${dbNode})`);
+        traceSteps.push(`database-lb:write (${dbNode})`);
         if (matches.length === 0) {
-          throw new HttpError(404, "Product not found", trace);
+          throw new HttpError(404, "Product not found", traceSteps);
         }
-        const review = {
+
+        const rawKey = request.headers["idempotency-key"] || body.idempotencyKey;
+        const idempotencyKey =
+          typeof rawKey === "string" && rawKey.trim().length >= 8 && rawKey.trim().length <= 128
+            ? rawKey.trim()
+            : randomUUID();
+
+        const reviewPayload = {
+          idempotencyKey,
           sku: reviewMatch[1],
           reviewer,
           rating: body.rating,
           comment,
-          createdAt: new Date(),
+          createdAt: new Date().toISOString(),
         };
-        const result = await reviews.insertOne(review);
+
+        // Phase 3: Asynchronous review persistence via RabbitMQ (reviews.created -> worker -> MongoDB)
+        if (config.rabbitmq.asyncReviews) {
+          try {
+            await publisher.publish(QUEUE_REVIEWS_CREATED, reviewPayload, { messageId: idempotencyKey });
+            storeMetrics.reviewsQueued.add(1, { sku: reviewMatch[1] });
+            sendJson(
+              response,
+              202,
+              { status: "queued", queue: QUEUE_REVIEWS_CREATED, ...reviewPayload },
+              [...traceSteps, `rabbitmq (${QUEUE_REVIEWS_CREATED})`],
+              startTimeMs,
+            );
+            return;
+          } catch (err) {
+            console.warn("RabbitMQ publish failed; falling back to direct MongoDB write:", err.message);
+          }
+        }
+
+        // Synchronous path (Compose mode or RabbitMQ fallback)
+        await ensureMongoConnected();
+        const doc = { ...reviewPayload, createdAt: new Date(reviewPayload.createdAt) };
+        const result = await reviews.updateOne(
+          { idempotencyKey },
+          { $setOnInsert: doc },
+          { upsert: true },
+        );
+        storeMetrics.reviewsDirect.add(1, { sku: reviewMatch[1] });
         const helloInfo = await mongo.db().command({ hello: 1 }).catch(() => ({ me: "rs0-primary" }));
         const mongoPrimary = (helloInfo?.me || "rs0-primary").split(":")[0];
         sendJson(
           response,
           201,
-          { id: result.insertedId.toString(), ...review },
-          [...trace, `mongodb-rs0:primary (${mongoPrimary})`],
+          { id: result.upsertedId?.toString() || idempotencyKey, ...doc },
+          [...traceSteps, `mongodb-rs0:primary (${mongoPrimary})`],
+          startTimeMs,
         );
         return;
       }
 
-      sendJson(response, 404, { error: "Not found" }, trace);
+      sendJson(response, 404, { error: "Not found" }, traceSteps, startTimeMs);
     })().catch((error) => {
       if (!(error instanceof HttpError)) {
         console.error("Request failed:", error.message);
@@ -340,26 +566,38 @@ const start = async () => {
         response,
         error instanceof HttpError ? error.statusCode : 503,
         { error: error instanceof HttpError ? error.message : "Service temporarily unavailable" },
-        error instanceof HttpError && error.trace ? error.trace : [...trace, "dependency-unavailable"],
+        error instanceof HttpError && error.trace ? error.trace : [...traceSteps, "dependency-unavailable"],
+        startTimeMs,
       );
     });
   });
 
-  server.listen(8080, "0.0.0.0", () => {
+  server.listen(config.server.port, config.server.host, () => {
     console.log(
-      `Store catalog API listening on port 8080 (readPool=${readPoolLimit}, writePool=${writePoolLimit}, queue=${poolQueueLimit})`,
+      `Store catalog API v${config.server.version} listening on ${config.server.host}:${config.server.port} ` +
+        `(node=${config.server.nodeName}, otel=${config.otel.enabled}, asyncReviews=${config.rabbitmq.asyncReviews})`,
     );
   });
 
-  const shutdown = () => {
+  const shutdown = (signal) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    console.log(`Received ${signal}; draining connections...`);
     server.close(() => {
-      void Promise.all([readPool.end(), writePool.end(), mongo.close(), redis.quit().catch(() => {})]).then(() =>
-        process.exit(0),
-      );
+      void Promise.all([
+        readPool.end().catch(() => {}),
+        writePool.end().catch(() => {}),
+        mongo.close().catch(() => {}),
+        redis.isOpen ? redis.quit().catch(() => {}) : Promise.resolve(),
+        publisher.close(),
+        shutdownTelemetry(),
+      ]).then(() => process.exit(0));
     });
+    setTimeout(() => process.exit(1), 10_000).unref();
   };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
 };
 
 start().catch((error) => {

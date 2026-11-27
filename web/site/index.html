@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Distributed Storefront — Kubernetes + OTel + RabbitMQ</title>
+  <link rel="stylesheet" href="/catalog.css">
+</head>
+<body>
+  <h1>Distributed Storefront</h1>
+  <p>
+    Observability: <a href="/grafana/" target="_blank" rel="noopener noreferrer">Open Grafana (Loki · Tempo · Mimir)</a>
+  </p>
+  <section aria-labelledby="api-explorer-title">
+    <h2 id="api-explorer-title">API explorer</h2>
+    <label for="api-endpoint">Endpoint</label>
+    <select id="api-endpoint">
+      <option value="/products/cheapest">GET /products/cheapest — cheapest products</option>
+      <option value="/products/ST-001/reviews">GET /products/ST-001/reviews — product reviews</option>
+      <option value="/">GET / — API information</option>
+      <option value="/health">GET /health — service health</option>
+      <option value="/healthz">GET /healthz — liveness probe</option>
+      <option value="/readyz">GET /readyz — readiness probe</option>
+    </select>
+    <button id="query-api" type="button">Query endpoint</button>
+    <button id="clear-cache" type="button">Clear Redis catalog cache</button>
+    <p id="api-result-status" role="status"></p>
+    <ol id="api-trace" class="pipeline" aria-label="API explorer distributed trace"></ol>
+    <pre id="api-result" aria-live="polite"></pre>
+  </section>
+  <section aria-labelledby="review-submit-title">
+    <h2 id="review-submit-title">Submit async review (RabbitMQ → Worker → MongoDB)</h2>
+    <form id="review-form">
+      <input id="reviewer-input" type="text" placeholder="Your name" required maxlength="80">
+      <select id="rating-input" aria-label="Rating">
+        <option value="5">5 / 5</option>
+        <option value="4">4 / 5</option>
+        <option value="3">3 / 5</option>
+        <option value="2">2 / 5</option>
+        <option value="1">1 / 5</option>
+      </select>
+      <input id="comment-input" type="text" placeholder="Write a review for ST-001..." required maxlength="300">
+      <button type="submit">Post review</button>
+    </form>
+    <p id="review-submit-status" role="status"></p>
+  </section>
+  <section aria-labelledby="request-flow-title">
+    <h2 id="request-flow-title">Distributed OpenTelemetry traces</h2>
+    <p>Each request generates a W3C <code>traceparent</code> span exported to Grafana Tempo.</p>
+    <h3>Cheapest products</h3>
+    <ol id="products-trace" class="pipeline" aria-label="Cheapest products trace"></ol>
+    <h3>Product reviews (ST-001)</h3>
+    <ol id="reviews-trace" class="pipeline" aria-label="Product reviews trace"></ol>
+  </section>
+  <h2>Ten cheapest products</h2>
+  <p id="status">Loading products...</p>
+  <ol id="products"></ol>
+  <h2>Recent product reviews</h2>
+  <p id="reviews-status">Loading reviews...</p>
+  <ul id="reviews"></ul>
+  <script src="/catalog.js" defer></script>
+</body>
+</html>

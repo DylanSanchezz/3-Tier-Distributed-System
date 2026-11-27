@@ -1,0 +1,47 @@
+# Production Operator CR: MongoDB Community Operator 3-node Replica Set (rs0)
+apiVersion: mongodbcommunity.mongodb.com/v1
+kind: MongoDBCommunity
+metadata:
+  name: store-mongodb
+  namespace: store
+spec:
+  members: 3
+  type: ReplicaSet
+  version: "8.0.4"
+  security:
+    authentication:
+      modes: ["SCRAM"]
+  users:
+    - name: store_reviews_app
+      db: store_reviews
+      passwordSecretRef:
+        name: store-db-secrets
+        key: MONGO_APP_PASSWORD
+      roles:
+        - name: readWrite
+          db: store_reviews
+      scramCredentialsSecretName: store-mongodb-scram
+  additionalMongodConfig:
+    storage.wiredTiger.engineConfig.cacheSizeGB: 0.5
+  statefulSet:
+    spec:
+      volumeClaimTemplates:
+        - metadata:
+            name: data-volume
+          spec:
+            accessModes: ["ReadWriteOnce"]
+            storageClassName: store-local-path-prod
+            resources:
+              requests:
+                storage: 5Gi
+      template:
+        spec:
+          containers:
+            - name: mongod
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: 1000m
+                  memory: 768Mi

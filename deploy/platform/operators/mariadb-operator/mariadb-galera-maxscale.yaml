@@ -1,0 +1,78 @@
+# Production Operator CRs: MariaDB Galera (3 replicas) + MaxScale Read/Write Split
+# Requires mariadb-operator installed via deploy/platform/operators/install-operators.ps1
+---
+apiVersion: k8s.mariadb.com/v1alpha1
+kind: MariaDB
+metadata:
+  name: store-galera
+  namespace: store
+spec:
+  image: mariadb:11.4.7
+  replicas: 3
+  galera:
+    enabled: true
+    primary:
+      podIndex: 0
+      automaticFailover: true
+    sst: mariabackup
+    recovery:
+      enabled: true
+  rootPasswordSecretKeyRef:
+    name: store-db-secrets
+    key: MARIADB_ROOT_PASSWORD
+  database: store
+  username: store_app
+  passwordSecretKeyRef:
+    name: store-db-secrets
+    key: CATALOG_DB_PASSWORD
+  myCnf: |
+    [mariadb]
+    bind-address=*
+    default_storage_engine=InnoDB
+    innodb_autoinc_lock_mode=2
+    innodb_buffer_pool_size=256M
+    max_connections=300
+  storage:
+    size: 5Gi
+    storageClassName: store-local-path-prod
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 768Mi
+  podDisruptionBudget:
+    minAvailable: 2
+---
+apiVersion: k8s.mariadb.com/v1alpha1
+kind: MaxScale
+metadata:
+  name: store-maxscale
+  namespace: store
+spec:
+  image: mariadb/maxscale:24.02
+  replicas: 2
+  mariaDbRef:
+    name: store-galera
+  services:
+    - name: rw-router
+      router: readwritesplit
+      listener:
+        port: 3306
+    - name: ro-router
+      router: readconnroute
+      params:
+        router_options: slave
+      listener:
+        port: 3307
+  monitor:
+    module: galeramon
+    interval: 2s
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      cpu: 300m
+      memory: 256Mi

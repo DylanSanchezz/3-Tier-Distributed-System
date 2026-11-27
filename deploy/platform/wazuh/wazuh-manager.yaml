@@ -1,0 +1,149 @@
+# Phase 7 — Wazuh Manager (IDS, FIM, Rootcheck, Vulnerability Detection, K3s Audit Rules & Conservative Active Response)
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wazuh-manager-rules
+  namespace: wazuh
+data:
+  k3s_audit_rules.xml: |
+    <group name="kubernetes,k3s,audit,">
+      <rule id="100100" level="5">
+        <decoded_as>json</decoded_as>
+        <field name="kind">Event</field>
+        <field name="apiVersion">audit.k8s.io/v1</field>
+        <description>K3s Kubernetes API audit event: $(verb) $(objectRef.resource) in $(objectRef.namespace)</description>
+      </rule>
+      <rule id="100101" level="10">
+        <if_sid>100100</if_sid>
+        <field name="objectRef.resource">secrets</field>
+        <field name="verb">get|list|delete|update</field>
+        <description>K3s High-Severity: Secret access ($(verb)) on $(objectRef.namespace)/$(objectRef.name) by $(user.username)</description>
+      </rule>
+      <rule id="100102" level="12">
+        <if_sid>100100</if_sid>
+        <field name="objectRef.subresource">exec</field>
+        <description>K3s Critical: Interactive pod exec detected on $(objectRef.namespace)/$(objectRef.name) by $(user.username)</description>
+      </rule>
+    </group>
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wazuh-manager
+  namespace: wazuh
+  labels:
+    app.kubernetes.io/name: wazuh-manager
+    app.kubernetes.io/part-of: distributed-store
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: wazuh-manager
+  ports:
+    - name: events
+      port: 1514
+      targetPort: 1514
+    - name: registration
+      port: 1515
+      targetPort: 1515
+    - name: api
+      port: 55000
+      targetPort: 55000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wazuh-manager
+  namespace: wazuh
+  labels:
+    app.kubernetes.io/name: wazuh-manager
+    app.kubernetes.io/component: security-manager
+    app.kubernetes.io/part-of: distributed-store
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: wazuh-manager
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: wazuh-manager
+        app.kubernetes.io/component: security-manager
+        app.kubernetes.io/part-of: distributed-store
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: wazuh-manager
+          image: wazuh/wazuh-manager:4.9.2
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: events
+              containerPort: 1514
+            - name: registration
+              containerPort: 1515
+            - name: api
+              containerPort: 55000
+          env:
+            - name: INDEXER_URL
+              value: "https://wazuh-indexer.wazuh.svc.cluster.local:9200"
+            - name: INDEXER_USERNAME
+              value: "admin"
+            - name: INDEXER_PASSWORD
+              value: "SecretPassword"
+            - name: FILEBEAT_SSL_VERIFICATION_MODE
+              value: "none"
+            - name: SSL_CERTIFICATE_AUTHORITIES
+              value: "/etc/ssl/root-ca.pem"
+            - name: SSL_CERTIFICATE
+              value: "/etc/ssl/filebeat.pem"
+            - name: SSL_KEY
+              value: "/etc/ssl/filebeat.key"
+            - name: API_USERNAME
+              value: "wazuh-wui"
+            - name: API_PASSWORD
+              value: "MyS3cr37P450r.*-"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 800m
+              memory: 640Mi
+          readinessProbe:
+            tcpSocket:
+              port: events
+            initialDelaySeconds: 25
+            periodSeconds: 10
+            failureThreshold: 12
+          livenessProbe:
+            tcpSocket:
+              port: api
+            initialDelaySeconds: 45
+            periodSeconds: 20
+            failureThreshold: 6
+          volumeMounts:
+            - name: certs
+              mountPath: /etc/ssl/root-ca.pem
+              subPath: ca.crt
+              readOnly: true
+            - name: certs
+              mountPath: /etc/ssl/filebeat.pem
+              subPath: tls.crt
+              readOnly: true
+            - name: certs
+              mountPath: /etc/ssl/filebeat.key
+              subPath: tls.key
+              readOnly: true
+            - name: custom-rules
+              mountPath: /wazuh-config-mount/etc/rules/k3s_audit_rules.xml
+              subPath: k3s_audit_rules.xml
+              readOnly: true
+      volumes:
+        - name: certs
+          secret:
+            secretName: wazuh-manager-cert
+        - name: custom-rules
+          configMap:
+            name: wazuh-manager-rules

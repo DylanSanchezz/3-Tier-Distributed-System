@@ -1,0 +1,7 @@
+# Remote state with locking for production (S3 / MinIO / OpenTofu compatible)
+bucket         = "distributed-store-tfstate-prod"
+key            = "k3s/prod/terraform.tfstate"
+region         = "us-east-1"
+encrypt        = true
+use_lockfile   = true
+dynamodb_table = "distributed-store-tfstate-prod-locks"

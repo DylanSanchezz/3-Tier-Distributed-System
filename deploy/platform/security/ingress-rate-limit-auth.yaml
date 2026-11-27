@@ -1,0 +1,47 @@
+# Phase 7 — Ingress Rate Limiting, Security Headers & Admin BasicAuth Middleware (Traefik)
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: store-rate-limit
+  namespace: store
+spec:
+  rateLimit:
+    average: 50
+    burst: 100
+    period: 1s
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: store-security-headers
+  namespace: store
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    frameDeny: true
+    contentTypeNosniff: true
+    browserXssFilter: true
+    referrerPolicy: "strict-origin-when-cross-origin"
+---
+# Protected admin/cache-clear auth secret example (htpasswd format: admin / store-admin-2026)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: store-admin-basicauth
+  namespace: store
+type: Opaque
+stringData:
+  users: |
+    admin:$apr1$9H5Q9k2p$B0kH9G3V5p1F7z2n8M4L1/
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: store-admin-auth
+  namespace: store
+spec:
+  basicAuth:
+    secret: store-admin-basicauth
+    realm: "Distributed Store Admin"

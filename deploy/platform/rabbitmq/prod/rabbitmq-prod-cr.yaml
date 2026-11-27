@@ -1,0 +1,51 @@
+# Production RabbitMQ Cluster Operator CR (3 replicas, quorum queues, persistent volumes)
+# + optional KEDA ScaledObject for queue-depth worker autoscaling
+---
+apiVersion: rabbitmq.com/v1beta1
+kind: RabbitmqCluster
+metadata:
+  name: rabbitmq
+  namespace: store
+spec:
+  replicas: 3
+  image: rabbitmq:3.13-management-alpine
+  persistence:
+    storageClassName: store-local-path-prod
+    storage: 5Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  rabbitmq:
+    additionalPlugins:
+      - rabbitmq_prometheus
+      - rabbitmq_management
+    additionalConfig: |
+      cluster_partition_handling = pause_minority
+      default_queue_type = quorum
+      vm_memory_high_watermark.relative = 0.6
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: store-worker-queue-scaler
+  namespace: store
+spec:
+  scaleTargetRef:
+    name: store-worker
+  minReplicaCount: 1
+  maxReplicaCount: 6
+  pollingInterval: 15
+  cooldownPeriod: 60
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        queueName: reviews.created
+        mode: QueueLength
+        value: "25"
+      authenticationRef:
+        name: keda-rabbitmq-auth

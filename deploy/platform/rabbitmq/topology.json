@@ -1,0 +1,48 @@
+{
+  "rabbit_version": "3.13",
+  "vhosts": [{ "name": "/" }],
+  "exchanges": [
+    { "name": "store.events", "vhost": "/", "type": "topic", "durable": true, "auto_delete": false },
+    { "name": "store.events.dlx", "vhost": "/", "type": "direct", "durable": true, "auto_delete": false }
+  ],
+  "queues": [
+    {
+      "name": "reviews.created",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "store.events.dlx",
+        "x-dead-letter-routing-key": "reviews.dlq"
+      }
+    },
+    {
+      "name": "reviews.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "quorum" }
+    },
+    {
+      "name": "catalog.changed",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "quorum" }
+    },
+    {
+      "name": "catalog.refresh",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "quorum" }
+    }
+  ],
+  "bindings": [
+    { "source": "store.events", "vhost": "/", "destination": "reviews.created", "destination_type": "queue", "routing_key": "reviews.created" },
+    { "source": "store.events.dlx", "vhost": "/", "destination": "reviews.dlq", "destination_type": "queue", "routing_key": "reviews.dlq" },
+    { "source": "store.events", "vhost": "/", "destination": "catalog.changed", "destination_type": "queue", "routing_key": "catalog.changed" },
+    { "source": "store.events", "vhost": "/", "destination": "catalog.refresh", "destination_type": "queue", "routing_key": "catalog.refresh" }
+  ]
+}

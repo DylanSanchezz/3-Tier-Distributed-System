@@ -23,8 +23,29 @@ credentials.json
 *.bak
 backups/
 **/backups/
+!deploy/platform/backups/
+!deploy/platform/backups/*.yaml
 
 # OS metadata files.
 desktop.ini
 **/desktop.ini
 Thumbs.db
+.DS_Store
+
+# Terraform / OpenTofu state, cache, and generated local artifacts.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfvars.local
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+infra/terraform/envs/*/generated/
+
+# Local kubeconfigs and SOPS/age private keys.
+kubeconfig*
+*.kubeconfig
+*.agekey

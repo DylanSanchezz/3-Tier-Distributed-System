@@ -1,0 +1,75 @@
+# Phase 7 — cert-manager PKI & TLS Automation
+# Provides a local Root CA ClusterIssuer for dev (real X.509 certs for Ingress HTTPS & Wazuh mTLS)
+# plus a Let's Encrypt ACME ClusterIssuer reference for production.
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-bootstrap
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: store-root-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: distributed-store-root-ca
+  secretName: store-root-ca-secret
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  issuerRef:
+    name: selfsigned-bootstrap
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: store-ca-issuer
+spec:
+  ca:
+    secretName: store-root-ca-secret
+---
+# Real TLS certificate issued automatically for the storefront Ingress (https://localhost:8443)
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: store-ingress-tls
+  namespace: store
+spec:
+  secretName: store-ingress-tls
+  duration: 2160h
+  renewBefore: 360h
+  commonName: store.local
+  dnsNames:
+    - store.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+    - 172.20.255.200
+  issuerRef:
+    name: store-ca-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+# Production Let's Encrypt ClusterIssuer template (used by deploy/overlays/prod)
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    email: admin@store.example.local
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik

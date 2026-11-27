@@ -1,0 +1,25 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: store-ingress
+  namespace: store
+  labels:
+    app.kubernetes.io/name: store-ingress
+    app.kubernetes.io/part-of: distributed-store
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure
+    traefik.ingress.kubernetes.io/router.middlewares: store-store-rate-limit@kubernetescrd,store-store-security-headers@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: store-ingress-tls
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: store-web
+                port:
+                  number: 80

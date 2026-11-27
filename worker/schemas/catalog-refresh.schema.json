@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://distributed-store.local/schemas/catalog-refresh.schema.json",
+  "title": "CatalogRefreshEvent",
+  "type": "object",
+  "required": ["cacheKey", "requestedAt"],
+  "properties": {
+    "cacheKey": { "type": "string", "pattern": "^store:[a-zA-Z0-9:_-]+$" },
+    "requestedBy": { "type": "string" },
+    "requestedAt": { "type": "string", "format": "date-time" }
+  }
+}
