@@ -1,0 +1,181 @@
+﻿================ 1. K3s HA 3-NODE CLUSTER & WORKLOADS (FASE 1 & 2) ================
+NAME                         STATUS   ROLES                       AGE    VERSION        INTERNAL-IP   EXTERNAL-IP   OS-IMAGE           KERNEL-VERSION                     CONTAINER-RUNTIME
+k3d-store-k3s-dev-server-0   Ready    control-plane,etcd,master   2d4h   v1.31.6+k3s1   172.20.0.3    <none>        K3s v1.31.6+k3s1   6.6.87.2-microsoft-standard-WSL2   containerd://2.0.2-k3s2
+k3d-store-k3s-dev-server-1   Ready    control-plane,etcd,master   2d4h   v1.31.6+k3s1   172.20.0.4    <none>        K3s v1.31.6+k3s1   6.6.87.2-microsoft-standard-WSL2   containerd://2.0.2-k3s2
+k3d-store-k3s-dev-server-2   Ready    control-plane,etcd,master   2d4h   v1.31.6+k3s1   172.20.0.5    <none>        K3s v1.31.6+k3s1   6.6.87.2-microsoft-standard-WSL2   containerd://2.0.2-k3s2
+
+NAME                                  READY   STATUS    RESTARTS        AGE     IP            NODE                         NOMINATED NODE   READINESS GATES
+pod/mariadb-galera-0                  0/1     Running   1 (38s ago)     5m17s   10.42.1.87    k3d-store-k3s-dev-server-1   <none>           <none>
+pod/mariadb-galera-1                  1/1     Running   1 (3m30s ago)   4m14s   10.42.2.78    k3d-store-k3s-dev-server-2   <none>           <none>
+pod/mariadb-galera-2                  1/1     Running   4 (3m10s ago)   2d      10.42.0.197   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/mariadb-proxy-5b9bc7db8f-88h7r    1/1     Running   6 (3m10s ago)   2d1h    10.42.0.194   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/mongodb-0                         1/1     Running   6 (3m10s ago)   2d3h    10.42.0.211   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/mongodb-1                         1/1     Running   0               5m3s    10.42.2.76    k3d-store-k3s-dev-server-2   <none>           <none>
+pod/mongodb-2                         1/1     Running   1 (38s ago)     5m17s   10.42.1.81    k3d-store-k3s-dev-server-1   <none>           <none>
+pod/rabbitmq-0                        1/1     Running   0               5m4s    10.42.2.75    k3d-store-k3s-dev-server-2   <none>           <none>
+pod/rabbitmq-1                        1/1     Running   7 (3m10s ago)   2d1h    10.42.0.205   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/rabbitmq-2                        0/1     Running   1 (38s ago)     5m17s   10.42.1.84    k3d-store-k3s-dev-server-1   <none>           <none>
+pod/redis-0                           1/1     Running   0               5m5s    10.42.2.74    k3d-store-k3s-dev-server-2   <none>           <none>
+pod/redis-1                           1/1     Running   1 (38s ago)     4m53s   10.42.1.85    k3d-store-k3s-dev-server-1   <none>           <none>
+pod/redis-sentinel-6966f96b45-kfx64   1/1     Running   6 (3m10s ago)   2d1h    10.42.0.187   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/store-api-57cb66f495-7qcx9        1/1     Running   2 (3m10s ago)   2d      10.42.0.191   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/store-api-57cb66f495-csgqn        1/1     Running   2 (3m10s ago)   2d      10.42.0.198   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/store-api-57cb66f495-gljqh        1/1     Running   2 (3m10s ago)   2d      10.42.0.202   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/store-api-57cb66f495-qdqjx        1/1     Running   2 (3m10s ago)   2d      10.42.0.189   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/store-api-57cb66f495-spzqm        1/1     Running   4 (3m10s ago)   2d      10.42.0.199   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/store-api-57cb66f495-x9b9d        1/1     Running   2 (3m10s ago)   2d      10.42.0.201   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/store-web-5cd49c4f4d-42cgb        1/1     Running   1 (38s ago)     4m47s   10.42.1.83    k3d-store-k3s-dev-server-1   <none>           <none>
+pod/store-web-5cd49c4f4d-gh44b        1/1     Running   1 (38s ago)     2m26s   10.42.1.80    k3d-store-k3s-dev-server-1   <none>           <none>
+pod/store-web-5cd49c4f4d-hkqqr        1/1     Running   3 (3m10s ago)   2d      10.42.0.190   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/store-web-5cd49c4f4d-qrwwv        1/1     Running   0               4m47s   10.42.2.77    k3d-store-k3s-dev-server-2   <none>           <none>
+pod/store-web-5cd49c4f4d-wsj5v        1/1     Running   3 (3m10s ago)   2d      10.42.0.188   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/store-worker-5c66f4cfbf-2jdq2     1/1     Running   3 (3m10s ago)   2d      10.42.0.207   k3d-store-k3s-dev-server-0   <none>           <none>
+pod/store-worker-5c66f4cfbf-7splc     0/1     Running   1 (38s ago)     2m26s   10.42.1.82    k3d-store-k3s-dev-server-1   <none>           <none>
+pod/store-worker-5c66f4cfbf-fl2t2     1/1     Running   0               2m26s   10.42.2.79    k3d-store-k3s-dev-server-2   <none>           <none>
+pod/store-worker-5c66f4cfbf-rkln5     1/1     Running   3 (3m10s ago)   2d      10.42.0.185   k3d-store-k3s-dev-server-0   <none>           <none>
+
+NAME                              TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)                                           AGE    SELECTOR
+service/mariadb-galera-headless   ClusterIP   None            <none>        3306/TCP,4444/TCP,4567/TCP,4568/TCP               2d4h   app.kubernetes.io/name=mariadb-galera
+service/mariadb-proxy             ClusterIP   10.43.20.110    <none>        3306/TCP,3307/TCP,6379/TCP,8404/TCP               2d4h   app.kubernetes.io/name=mariadb-proxy
+service/mongodb-headless          ClusterIP   None            <none>        27017/TCP                                         2d4h   app.kubernetes.io/name=mongodb
+service/rabbitmq                  ClusterIP   10.43.55.111    <none>        5672/TCP,15672/TCP,15692/TCP                      2d2h   app.kubernetes.io/name=rabbitmq
+service/rabbitmq-headless         ClusterIP   None            <none>        5672/TCP,4369/TCP,25672/TCP,15672/TCP,15692/TCP   2d2h   app.kubernetes.io/name=rabbitmq
+service/redis-headless            ClusterIP   None            <none>        6379/TCP                                          2d4h   app.kubernetes.io/name=redis
+service/store-api                 ClusterIP   10.43.158.119   <none>        8080/TCP                                          2d4h   app.kubernetes.io/name=store-api
+service/store-web                 ClusterIP   10.43.246.39    <none>        80/TCP                                            2d4h   app.kubernetes.io/name=store-web
+service/store-worker              ClusterIP   10.43.62.124    <none>        8081/TCP                                          2d2h   app.kubernetes.io/name=store-worker
+
+NAME                                      CLASS     HOSTS   ADDRESS          PORTS     AGE
+ingress.networking.k8s.io/store-ingress   traefik   *       172.20.255.200   80, 443   2d4h
+
+NAME                                               REFERENCE                 TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+horizontalpodautoscaler.autoscaling/store-api      Deployment/store-api      cpu: 40%/70%   2         6         6          2d4h
+horizontalpodautoscaler.autoscaling/store-web      Deployment/store-web      cpu: 6%/70%    2         5         5          2d4h
+horizontalpodautoscaler.autoscaling/store-worker   Deployment/store-worker   cpu: 68%/75%   1         4         4          2d2h
+
+NAME                                   MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+poddisruptionbudget.policy/rabbitmq    2               N/A               0                     2d2h
+poddisruptionbudget.policy/store-api   1               N/A               5                     2d4h
+poddisruptionbudget.policy/store-web   1               N/A               4                     2d4h
+
+NAME                                                      POD-SELECTOR                                                   AGE
+networkpolicy.networking.k8s.io/allow-application-tier    app.kubernetes.io/component in (application,init-job,worker)   2d4h
+networkpolicy.networking.k8s.io/allow-data-proxy          app.kubernetes.io/name=mariadb-proxy                           2d4h
+networkpolicy.networking.k8s.io/allow-dns-egress          <none>                                                         2d4h
+networkpolicy.networking.k8s.io/allow-mariadb-galera      app.kubernetes.io/name=mariadb-galera                          2d4h
+networkpolicy.networking.k8s.io/allow-mongodb-rs          app.kubernetes.io/name=mongodb                                 2d4h
+networkpolicy.networking.k8s.io/allow-presentation-tier   app.kubernetes.io/component=presentation                       2d4h
+networkpolicy.networking.k8s.io/allow-rabbitmq-ha         app.kubernetes.io/name=rabbitmq                                2d2h
+networkpolicy.networking.k8s.io/allow-redis-ha            app.kubernetes.io/name in (redis,redis-sentinel)               2d4h
+networkpolicy.networking.k8s.io/default-deny-all          <none>                                                         2d4h
+
+NAME                              READY   STATUS    RESTARTS        AGE    IP            NODE                         NOMINATED NODE   READINESS GATES
+lgtm-85568f5446-xszng             1/1     Running   6 (3m11s ago)   2d1h   10.42.0.193   k3d-store-k3s-dev-server-0   <none>           <none>
+otel-collector-5ffdc9cdbc-tz7ts   1/1     Running   6 (3m11s ago)   2d1h   10.42.0.208   k3d-store-k3s-dev-server-0   <none>           <none>
+
+NAME                                  READY   STATUS    RESTARTS        AGE    IP            NODE                         NOMINATED NODE   READINESS GATES
+metallb-controller-67f8cfffb6-th7r8   1/1     Running   6 (3m11s ago)   2d1h   10.42.0.196   k3d-store-k3s-dev-server-0   <none>           <none>
+metallb-speaker-vmxhv                 1/1     Running   5 (39s ago)     2d4h   172.20.0.4    k3d-store-k3s-dev-server-1   <none>           <none>
+metallb-speaker-w5flr                 1/1     Running   3 (2d ago)      2d4h   172.20.0.5    k3d-store-k3s-dev-server-2   <none>           <none>
+metallb-speaker-wrpr8                 1/1     Running   6 (3m11s ago)   2d4h   172.20.0.3    k3d-store-k3s-dev-server-0   <none>           <none>
+
+================ 2. RABBITMQ HA QUORUM QUEUES & WORKER (FASE 3) ================
+Timeout: 60.0 seconds ...
+Listing queues for vhost / ...
+{:badrpc, {:timeout, 60.0, "Some queue(s) are unresponsive, use list_unresponsive_queues command."}}
+
+200 {"status":"ready","rabbitConnected":true,"mongoConnected":true,"redisReady":true,"stats":{"reviewsPersisted":0,"reviewsDeduped":0,"dlqCount":0,"cacheInvalidations":1,"cacheRefreshes":0}}
+
+================ 3. SECURITY: CERT-MANAGER TLS, WAZUH AGENTS & NETPOL (FASE 7) ================
+NAMESPACE      NAME                   READY   SECRET                 AGE
+cert-manager   store-root-ca          True    store-root-ca-secret   2d1h
+store          store-ingress-tls      True    store-ingress-tls      2d1h
+wazuh          wazuh-admin-cert       True    wazuh-admin-cert       2d1h
+wazuh          wazuh-dashboard-cert   True    wazuh-dashboard-cert   2d1h
+wazuh          wazuh-indexer-cert     True    wazuh-indexer-cert     2d1h
+wazuh          wazuh-manager-cert     True    wazuh-manager-cert     2d1h
+
+HTTP/1.1 404 Not Found
+Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+Content-Type: application/json; charset=utf-8
+Date: Mon, 30 Nov 2026 00:20:36 GMT
+Referrer-Policy: strict-origin-when-cross-origin
+Server: nginx
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+X-Request-Trace: ingress -> store-web-5cd49c4f4d-qrwwv -> k8s-service -> store-api-57cb66f495-x9b9d
+X-Response-Time-Ms: 0.74
+X-Xss-Protection: 1; mode=block
+
+
+
+Wazuh agent_control. List of available agents:
+   ID: 000, Name: wazuh-manager-79d997cc9d-zxvd2 (server), IP: 127.0.0.1, Active/Local
+   ID: 001, Name: k3d-store-k3s-dev-server-0, IP: any, Active
+   ID: 002, Name: k3d-store-k3s-dev-server-1, IP: any, Active
+   ID: 003, Name: k3d-store-k3s-dev-server-2, IP: any, Disconnected
+
+List of agentless devices:
+
+
+NetworkPolicy test (store-web -> mariadb-proxy:3306):
+BLOCKED_BY_NETPOL_AS_EXPECTED
+
+================ 4. LIVE RAM TELEMETRY ================
+NAMESPACE        NAME                                       CPU(cores)   MEMORY(bytes)   
+wazuh            wazuh-manager-79d997cc9d-zxvd2             562m         315Mi           
+observability    lgtm-85568f5446-xszng                      29m          250Mi           
+store            mongodb-2                                  24m          229Mi           
+store            rabbitmq-0                                 15m          178Mi           
+store            mongodb-0                                  26m          177Mi           
+store            mongodb-1                                  23m          172Mi           
+store            mariadb-galera-2                           12m          167Mi           
+store            rabbitmq-2                                 102m         149Mi           
+store            mariadb-galera-0                           10m          142Mi           
+store            mariadb-galera-1                           15m          141Mi           
+store            rabbitmq-1                                 13m          124Mi           
+store            mariadb-proxy-5b9bc7db8f-88h7r             4m           76Mi            
+store            store-worker-5c66f4cfbf-fl2t2              5m           64Mi            
+kube-system      traefik-jgp5h                              2m           61Mi            
+observability    otel-collector-5ffdc9cdbc-tz7ts            3m           61Mi            
+store            store-api-57cb66f495-gljqh                 13m          54Mi            
+store            store-worker-5c66f4cfbf-rkln5              5m           53Mi            
+store            store-worker-5c66f4cfbf-7splc              6m           53Mi            
+store            store-api-57cb66f495-qdqjx                 8m           52Mi            
+store            store-api-57cb66f495-spzqm                 5m           52Mi            
+kube-system      traefik-dfxch                              1m           52Mi            
+store            store-api-57cb66f495-x9b9d                 5m           52Mi            
+store            store-api-57cb66f495-csgqn                 14m          52Mi            
+store            store-api-57cb66f495-7qcx9                 5m           51Mi            
+kube-system      traefik-9ts2x                              1m           50Mi            
+store            store-worker-5c66f4cfbf-2jdq2              5m           49Mi            
+cert-manager     cert-manager-787484789-6dbs2               2m           38Mi            
+metallb-system   metallb-speaker-vmxhv                      10m          38Mi            
+metallb-system   metallb-speaker-w5flr                      8m           32Mi            
+metallb-system   metallb-controller-67f8cfffb6-th7r8        4m           30Mi            
+metallb-system   metallb-speaker-wrpr8                      10m          30Mi            
+kube-system      metrics-server-7bf7d58749-pnf9v            9m           30Mi            
+wazuh            wazuh-agent-9b4lw                          45m          24Mi            
+kube-system      coredns-ccb96694c-27j24                    9m           24Mi            
+cert-manager     cert-manager-cainjector-687d5bcf78-6glr7   2m           23Mi            
+wazuh            wazuh-agent-2cw46                          2m           19Mi            
+cert-manager     cert-manager-webhook-7bb9c9d78-94npz       2m           16Mi            
+kube-system      local-path-provisioner-5b5f758bcf-lk8s5    1m           14Mi            
+store            store-web-5cd49c4f4d-qrwwv                 1m           13Mi            
+store            store-web-5cd49c4f4d-wsj5v                 1m           13Mi            
+store            store-web-5cd49c4f4d-gh44b                 1m           12Mi            
+store            store-web-5cd49c4f4d-hkqqr                 1m           12Mi            
+store            store-web-5cd49c4f4d-42cgb                 1m           12Mi            
+store            redis-1                                    22m          9Mi             
+wazuh            wazuh-agent-2dwgh                          43m          8Mi             
+store            redis-0                                    20m          8Mi             
+store            redis-sentinel-6966f96b45-kfx64            30m          6Mi             
+
+NAME                         MEM USAGE / LIMIT     MEM %     CPU %
+k3d-store-k3s-dev-tools      2.973MiB / 7.477GiB   0.04%     0.01%
+k3d-store-k3s-dev-serverlb   15.34MiB / 7.477GiB   0.20%     0.00%
+k3d-store-k3s-dev-server-2   1.18GiB / 7.477GiB    15.78%    41.44%
+k3d-store-k3s-dev-server-1   1.195GiB / 7.477GiB   15.99%    28.74%
+k3d-store-k3s-dev-server-0   2.598GiB / 7.477GiB   34.75%    138.76%
+

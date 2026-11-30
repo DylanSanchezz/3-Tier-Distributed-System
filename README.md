@@ -46,6 +46,7 @@ kubectl apply -k deploy/platform/wazuh
 
 * **Storefront HTTP:** `http://localhost:8081/` · **HTTPS (cert-manager TLS):** `https://localhost:8443/`
 * **Grafana LGTM (Dashboard `store-red-slo` + Tempo + Loki + Prometheus):** `http://localhost:8081/grafana/`
+* 📸 **Evidencias reales en vivo (Screenshots Chrome + Terminal + Caos + RAM):** [`ENTREGABLES/8_evidencias_migracion_k8s/EVIDENCIAS_PLATFORM_MIGRATION.md`](./ENTREGABLES/8_evidencias_migracion_k8s/EVIDENCIAS_PLATFORM_MIGRATION.md)
 
 ---
 
@@ -67,6 +68,7 @@ kubectl apply -k deploy/platform/wazuh
 5. 📁 **[5_poc_simple_failover](./ENTREGABLES/5_poc_simple_failover/)**: Pruebas de conmutación automática en VIPs Keepalived, caída de `galera1`, caída de `redis-master` (y apagado total de Redis) y elección primaria en MongoDB `rs0` al caer `mongo1`.
 6. 📁 **[6_poc_chaos_monkey](./ENTREGABLES/6_poc_chaos_monkey/)**: Experimentos de Ingeniería del Caos (falla compuesta de 9 contenedores simultáneos bajo carga + recuperación total en frío + script `chaos-monkey-aleatorio.ps1`).
 7. 📁 **[7_test_plan_completo](./ENTREGABLES/7_test_plan_completo/)**: Reporte maestro de los puntos 1 al 5 del `TEST-PLAN.md` y archivo ejecutable de Apache JMeter (`test-plan-tarea995.jmx`).
+8. 📁 **[8_evidencias_migracion_k8s](./ENTREGABLES/8_evidencias_migracion_k8s/)**: Capturas reales en Chrome (Storefront HTTP/HTTPS TLS, Reseña asíncrona RabbitMQ `HTTP 202`, Grafana LGTM Dashboard, Traza distribuida Tempo y GitHub Actions) + salidas reales de terminal en [`EVIDENCIAS_PLATFORM_MIGRATION.md`](./ENTREGABLES/8_evidencias_migracion_k8s/EVIDENCIAS_PLATFORM_MIGRATION.md).
 
 ---
 
